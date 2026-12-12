@@ -10,8 +10,9 @@ from app.config import DB_PATH
 
 @contextmanager
 def get_conn():
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=15.0)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 15000")
     try:
         yield conn
         conn.commit()
@@ -21,6 +22,10 @@ def get_conn():
 
 def init_db() -> None:
     with get_conn() as c:
+        try:
+            c.execute("PRAGMA journal_mode = WAL")
+        except sqlite3.OperationalError:
+            pass
         c.executescript(
             """
             CREATE TABLE IF NOT EXISTS accounts (
@@ -308,6 +313,8 @@ def delete_task(task_id: int) -> None:
     with get_conn() as c:
         c.execute("DELETE FROM tasks WHERE id=?", (task_id,))
         c.execute("DELETE FROM rename_rules WHERE task_id=?", (task_id,))
+        c.execute("DELETE FROM transferred WHERE task_id=?", (task_id,))
+        c.execute("DELETE FROM app_settings WHERE key=?", (f"ad_sig_{task_id}",))
 
 
 def set_task_enabled(task_id: int, enabled: bool) -> None:
@@ -437,6 +444,17 @@ def prune_logs(keep: int = 5000) -> int:
 
 
 # ---- dedup ----
+def get_transferred_keys(task_id: Optional[int]) -> set[str]:
+    """一次性取出某任务所有已同步键，避免大目录扫描时对每个文件开关一次数据库连接。"""
+    if task_id is None:
+        return set()
+    with get_conn() as c:
+        rows = c.execute(
+            "SELECT fs_key FROM transferred WHERE task_id=?", (task_id,)
+        ).fetchall()
+    return {r["fs_key"] for r in rows}
+
+
 def is_transferred(task_id: int, fs_key: str) -> bool:
     with get_conn() as c:
         row = c.execute(

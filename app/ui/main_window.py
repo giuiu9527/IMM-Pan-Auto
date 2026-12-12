@@ -68,17 +68,21 @@ class TitleBar(QWidget):
         self._drag_pos: QPoint | None = None
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(14, 0, 0, 0)
+        lay.setContentsMargins(16, 0, 0, 0)
         lay.setSpacing(8)
-        logo = QLabel()
-        logo.setPixmap(make_pixmap("cloud", "#ffffff", 16, width=2.2))
-        lay.addWidget(logo)
+        dot = QLabel()
+        dot.setFixedSize(7, 7)
+        dot.setStyleSheet(f"background:{theme.SUCCESS}; border-radius:3px;")
+        lay.addWidget(dot)
         title = QLabel(APP_NAME)
         title.setObjectName("TitleText")
         lay.addWidget(title)
-        sub = QLabel("网盘自动转存 · 定时同步")
-        sub.setObjectName("TitleSub")
-        lay.addWidget(sub)
+        sep = QLabel("/")
+        sep.setStyleSheet(f"color:{theme.BORDER_STRONG}; font-size:12px;")
+        lay.addWidget(sep)
+        self.page_label = QLabel("概览")
+        self.page_label.setObjectName("TitleSub")
+        lay.addWidget(self.page_label)
         lay.addStretch()
 
         self.min_btn = self._win_btn("minus", "最小化", window.showMinimized)
@@ -88,12 +92,15 @@ class TitleBar(QWidget):
         lay.addWidget(self.max_btn)
         lay.addWidget(self.close_btn)
 
+    def set_page_title(self, text: str):
+        self.page_label.setText(text)
+
     @staticmethod
     def _win_btn(icon: str, tip: str, slot, close: bool = False) -> QPushButton:
         b = QPushButton()
         b.setObjectName("WinBtnClose" if close else "WinBtn")
-        b.setIcon(make_icon(icon, "#ffffff", 14, width=2.2))
-        b.setIconSize(QSize(14, 14))
+        b.setIcon(make_icon(icon, theme.TEXT_2, 13, width=2.0))
+        b.setIconSize(QSize(13, 13))
         b.setToolTip(tip)
         b.setCursor(Qt.PointingHandCursor)
         b.clicked.connect(slot)
@@ -125,7 +132,7 @@ class TitleBar(QWidget):
 
     def refresh_state(self):
         maximized = self.window_ref.isMaximized()
-        self.max_btn.setIcon(make_icon("restore" if maximized else "square", "#ffffff", 14, width=2.2))
+        self.max_btn.setIcon(make_icon("restore" if maximized else "square", theme.TEXT_2, 13, width=2.0))
         self.max_btn.setToolTip("还原" if maximized else "最大化")
 
 
@@ -348,8 +355,8 @@ class MainWindow(QWidget):
         super().__init__()
         self.setObjectName("Root")
         self.setWindowFlag(Qt.FramelessWindowHint)
-        self.resize(1220, 780)
-        self.setMinimumSize(1080, 680)
+        self.resize(1240, 780)
+        self.setMinimumSize(1060, 680)
         self._app_icon = QIcon(_ICON_PATH) if _os.path.exists(_ICON_PATH) else QIcon()
         if not self._app_icon.isNull():
             self.setWindowIcon(self._app_icon)
@@ -557,15 +564,15 @@ class MainWindow(QWidget):
         if e.type() == QEvent.WindowStateChange and hasattr(self, "titlebar"):
             self.titlebar.refresh_state()
 
-    # 窗口宽度小于该值时侧边栏收成只留图标
-    COMPACT_BELOW = 1240
+    # 仅超窄窗口才收起侧边栏，保证常规与最小窗口下导航文字完整可见
+    COMPACT_BELOW = 960
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
         if hasattr(self, "sidebar"):
             self.sidebar.set_compact(self.width() < self.COMPACT_BELOW)
 
-    # ---- 更新（OpenList 方案：主程序只负责拉起 update.exe）----
+    # ---- 更新（123 云盘直链方案：主程序只负责拉起 update.exe）----
     def check_updates_on_startup(self):
         """启动后静默查一次；有新版本只在状态栏提示，不弹窗。"""
         if _os.environ.get("PAN_AUTO_DISABLE_UPDATE") or not update_client.is_configured():
@@ -595,6 +602,10 @@ class MainWindow(QWidget):
         self.stack.setCurrentWidget(self.pages[key])
         if key in self.sidebar.buttons:
             self.sidebar.buttons[key].setChecked(True)
+        for nav_key, nav_text, _ic, _sec in NAV:
+            if nav_key == key:
+                self.titlebar.set_page_title(nav_text)
+                break
         page = self.pages[key]
         if hasattr(page, "on_shown"):
             page.on_shown()

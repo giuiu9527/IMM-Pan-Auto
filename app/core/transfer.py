@@ -218,6 +218,7 @@ def _enumerate_leaf_deep(
             kids = client.list_msg_folder(from_uk, msg_id, it["fs_id"], gid)
         except Exception:  # noqa: BLE001
             continue
+        time.sleep(0.15)
         for k in kids:
             out.append(k)
             if k.get("isdir"):
@@ -401,6 +402,7 @@ def _scan_share_tree(client, meta, task_id, ad_kw, ad_wl,
     # 「迁移完成」标记：老记录只在第一次递归扫描时当作基线，扫完写 deep_<key>，之后不再生效，
     # 否则之后新增的文件会被永远当成「老的」而发现不了
     migrated: list[tuple[str, str]] = []
+    done_keys = db.get_transferred_keys(task_id)
 
     # 栈元素：(分享内路径, 相对目标目录的路径, 是否老逻辑已整包同步过, 预取的子项或 None)
     stack = [("", (), False, root_items)]
@@ -426,24 +428,27 @@ def _scan_share_tree(client, meta, task_id, ad_kw, ad_wl,
             if final == "":                          # 跳过（或替换后没有可用的名字）
                 # 跳过标记用 ad_ 前缀：不能和「老逻辑整包同步过」的文件夹标记混在一起，
                 # 否则改成「替换/改名」后这个文件夹会被当成老数据、里面的东西永远不同步
-                if not db.is_transferred(task_id, "ad_" + key):
-                    db.mark_transferred(task_id, "ad_" + key, name)   # 只记一次，之后不再重复提示
+                ad_key = "ad_" + key
+                if ad_key not in done_keys:
+                    db.mark_transferred(task_id, ad_key, name)   # 只记一次，之后不再重复提示
+                    done_keys.add(ad_key)
                     ad_names.append(name)
                 skipped += 1
                 continue
             if isdir:
-                legacy = db.is_transferred(task_id, key) and not db.is_transferred(task_id, "deep_" + key)
+                legacy = key in done_keys and ("deep_" + key) not in done_keys
                 if legacy:
                     migrated.append(("deep_" + key, name))
                 subdirs.append((f.get("path") or "", rel + (final or name,), baseline or legacy))
                 continue
             if final:
                 f = {**f, "_final_name": final}
-            if db.is_transferred(task_id, key):
+            if key in done_keys:
                 skipped += 1
                 continue
             if baseline:
                 db.mark_transferred(task_id, key, name)
+                done_keys.add(key)
                 skipped += 1
                 continue
             groups.setdefault(rel, []).append(f)
@@ -715,6 +720,7 @@ def _run_msg_task(task: dict, log: Optional[LogFn] = None) -> dict:
     rules = db.list_rules(None) if task.get("rename_on") else []
 
     # 先做去重/去广告筛选，没有新东西就不碰网盘（不建目录、不建中转目录）
+    done_keys = db.get_transferred_keys(task_id)
     skipped = 0
     ad_names = []
     pending = []  # [(msg, new_files)]
@@ -722,11 +728,12 @@ def _run_msg_task(task: dict, log: Optional[LogFn] = None) -> dict:
         new_files = []
         for f in msg["files"]:
             fs_key = f"{kind}_{entity}_{f['fs_id']}"
-            if db.is_transferred(task_id, fs_key):
+            if fs_key in done_keys:
                 skipped += 1
                 continue
             if ad_kw and is_ad_to_remove(f["server_filename"], ad_kw, ad_wl):
                 db.mark_transferred(task_id, fs_key, f["server_filename"])
+                done_keys.add(fs_key)
                 skipped += 1
                 ad_names.append(f["server_filename"])
                 continue
@@ -805,16 +812,12 @@ def _run_msg_task(task: dict, log: Optional[LogFn] = None) -> dict:
             continue
 
         for f in new_files:
-            db.mark_transferred(
-                task_id, f"{kind}_{entity}_{f['fs_id']}", f["server_filename"]
-            )
-            transferred += 1
-            landed.append(f)
+            landed.append((f"{kind}_{entity}_{f['fs_id']}", f))
         time.sleep(random.uniform(DEFAULT_MIN_DELAY, DEFAULT_MAX_DELAY))
 
-    # 中转 → 最终目录
+    # 中转 → 最终目录（确认合并落盘后再标记已转存，避免整理失败时下次同步既删中转目录又跳过这些文件）
     final_dir = target_ref
-    if transferred:
+    if landed:
         try:
             if ad_kw:
                 removed = client.purge_ad_items(stage_dir, ad_kw, ad_wl)
@@ -827,12 +830,15 @@ def _run_msg_task(task: dict, log: Optional[LogFn] = None) -> dict:
                 if client.dir_exists(stage_dir):
                     client.delete_and_wait([stage_dir])
             emit("info", f"[{name_tag}] 已整理到 → {final_dir}")
-            for f in landed:  # 落盘后在最终目录里按规则改名并记日志
-                renamed += _maybe_rename(client, final_dir, f, rules, name_tag, emit)
+            for fs_key, f in landed:
+                db.mark_transferred(task_id, fs_key, f["server_filename"])
+                transferred += 1
+                item_dir = _landed_item_dir(final_dir, leaf_rel, f)
+                renamed += _maybe_rename(client, item_dir, f, rules, name_tag, emit)
         except Exception as e:  # noqa: BLE001
             emit(
                 "error",
-                f"[{name_tag}] 目录整理失败（文件已在中转目录 {stage_dir}，下次同步会先清掉它）：{e}",
+                f"[{name_tag}] 目录整理失败（文件暂在中转目录 {stage_dir}，未标记已同步，下次同步会自动重试）：{e}",
             )
             errors.append(f"目录整理失败：{e}")
     else:
@@ -845,6 +851,21 @@ def _run_msg_task(task: dict, log: Optional[LogFn] = None) -> dict:
 
     _summary(emit, name_tag, transferred, skipped, renamed, errors)
     return _result(transferred, skipped, renamed, "; ".join(errors))
+
+
+def _landed_item_dir(final_dir: str, leaf_rel: str, f: dict) -> str:
+    """算出已落盘文件在最终目录里的实际父目录（群具体文件夹的深层文件需保留相对子路径）。"""
+    if not leaf_rel:
+        return final_dir
+    fpath = (f.get("path") or "").strip("/")
+    prefix = leaf_rel.strip("/")
+    if not fpath or not prefix or not fpath.startswith(prefix + "/"):
+        return final_dir
+    rel = fpath[len(prefix) + 1 :]
+    if "/" not in rel:
+        return final_dir
+    sub_parent = rel.rsplit("/", 1)[0]
+    return final_dir.rstrip("/") + "/" + sub_parent
 
 
 # ---- 公共小工具 ----

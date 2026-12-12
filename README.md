@@ -14,7 +14,7 @@ python main.py
 底部状态栏「检查更新」会启动程序目录里的独立更新器 `update.exe`：读取更新清单 → 比较版本 → 下载 → SHA-256 校验 → 关闭主程序覆盖安装 → 自动重启。发版步骤与协议见 [docs/UPDATE.md](docs/UPDATE.md)。
 
 ```powershell
-.elease.ps1 -Version 3.0.1     # 写 VERSION -> 提交推送 -> 打包 -> 发布到 OpenList 并自检
+.\release.ps1 -Version 3.0.9     # 写 VERSION -> 提交推送 -> 打包 -> 发布到 123 云盘并自检
 ```
 
 跳过启动时的静默更新检查：`$env:PAN_AUTO_DISABLE_UPDATE = "1"`。

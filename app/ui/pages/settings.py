@@ -79,7 +79,7 @@ class SettingsPage(QWidget):
         # 内容放进纵向滚动区：窗口矮时滚动，而不是把卡片挤到互相重叠
         host = QWidget()
         body = QHBoxLayout(host)
-        body.setContentsMargins(0, 0, 0, 0)
+        body.setContentsMargins(0, 0, 6, 12)
         body.setSpacing(14)
         sa = QScrollArea()
         sa.setWidgetResizable(True)
@@ -164,7 +164,7 @@ class SettingsPage(QWidget):
         self.cookie_hint = hint("")
         cl.addWidget(self.cookie_hint)
         self.cookie_input = QPlainTextEdit()
-        self.cookie_input.setFixedHeight(84)
+        self.cookie_input.setFixedHeight(72)
         cl.addWidget(self.cookie_input)
         row = QHBoxLayout()
         row.addStretch()
@@ -184,7 +184,7 @@ class SettingsPage(QWidget):
         self.browser_hint = hint("")
         bl.addWidget(self.browser_hint)
         self.browser = NetdiskBrowser()
-        self.browser.setMinimumHeight(220)
+        self.browser.setMinimumHeight(250)
         bl.addWidget(self.browser, 1)
         right.addWidget(br_card, 1)
 

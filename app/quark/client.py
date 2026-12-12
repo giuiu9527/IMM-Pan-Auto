@@ -106,23 +106,31 @@ class QuarkPanClient:
 
     # ---- 目录浏览 ----
     def _list_fid(self, fid: str) -> list[dict]:
-        """列出某 fid 下的原始文件项（夸克接口原样返回）。"""
-        r = self.s.get(
-            f"{API}/file/sort",
-            params={
-                **COMMON,
-                "pdir_fid": fid,
-                "_page": 1,
-                "_size": 200,
-                "_fetch_total": 1,
-                "_fetch_sub_dirs": 0,
-                "_sort": "file_type:asc,updated_at:desc",
-            },
-            timeout=20,
-        )
-        d = r.json()
-        _check(d, "夸克目录读取失败")
-        return (d.get("data") or {}).get("list") or d.get("list") or []
+        """列出某 fid 下的原始文件项（夸克接口原样返回，自动翻页取全）。"""
+        out: list[dict] = []
+        size = 200
+        for page in range(1, 51):
+            r = self.s.get(
+                f"{API}/file/sort",
+                params={
+                    **COMMON,
+                    "pdir_fid": fid,
+                    "_page": page,
+                    "_size": size,
+                    "_fetch_total": 1,
+                    "_fetch_sub_dirs": 0,
+                    "_sort": "file_type:asc,updated_at:desc",
+                },
+                timeout=20,
+            )
+            d = r.json()
+            _check(d, "夸克目录读取失败")
+            items = (d.get("data") or {}).get("list") or d.get("list") or []
+            out.extend(items)
+            total = (d.get("metadata") or {}).get("_total")
+            if len(items) < size or (isinstance(total, int) and len(out) >= total):
+                break
+        return out
 
     def list_dir(self, path: str = "/") -> list[dict]:
         if is_quark_path(path) or not path or path == "/":
@@ -226,11 +234,16 @@ class QuarkPanClient:
         return self.rename_by_fid(str(fid), newname)
 
     def delete_files(self, fids: list[str]) -> dict:
-        """删除文件/文件夹（fids 为文件 fid 列表）。"""
+        """删除文件/文件夹（兼容纯 fid 和 `quark://<fid>|<显示路径>` 编码路径）。"""
+        clean_fids = [
+            _decode_path(str(x))[0] if is_quark_path(str(x)) else str(x)
+            for x in fids
+            if x
+        ]
         r = self.s.post(
             f"{API}/file/delete",
             params=COMMON,
-            json={"action_type": 2, "filelist": [str(x) for x in fids], "exclude_fids": []},
+            json={"action_type": 2, "filelist": clean_fids, "exclude_fids": []},
             timeout=20,
         )
         d = r.json()
@@ -293,27 +306,35 @@ class QuarkPanClient:
         return stoken
 
     def _list_share(self, pwd_id: str, stoken: str, pdir_fid: str = "0") -> list[dict]:
-        r = self.s.get(
-            f"{API}/share/sharepage/detail",
-            params={
-                **COMMON,
-                "pwd_id": pwd_id,
-                "stoken": stoken,
-                "pdir_fid": pdir_fid,
-                "force": 0,
-                "_page": 1,
-                "_size": 200,
-                "_fetch_banner": 0,
-                "_fetch_share": 0,
-                "_fetch_total": 1,
-                "_sort": "file_type:asc,updated_at:desc",
-            },
-            timeout=20,
-        )
-        d = r.json()
-        if not _is_ok(d):
-            raise RuntimeError(_msg(d, "获取分享文件列表失败"))
-        return (d.get("data") or {}).get("list") or []
+        out: list[dict] = []
+        size = 200
+        for page in range(1, 51):
+            r = self.s.get(
+                f"{API}/share/sharepage/detail",
+                params={
+                    **COMMON,
+                    "pwd_id": pwd_id,
+                    "stoken": stoken,
+                    "pdir_fid": pdir_fid,
+                    "force": 0,
+                    "_page": page,
+                    "_size": size,
+                    "_fetch_banner": 0,
+                    "_fetch_share": 0,
+                    "_fetch_total": 1,
+                    "_sort": "file_type:asc,updated_at:desc",
+                },
+                timeout=20,
+            )
+            d = r.json()
+            if not _is_ok(d):
+                raise RuntimeError(_msg(d, "获取分享文件列表失败"))
+            items = (d.get("data") or {}).get("list") or []
+            out.extend(items)
+            total = (d.get("metadata") or {}).get("_total")
+            if len(items) < size or (isinstance(total, int) and len(out) >= total):
+                break
+        return out
 
     def open_share(self, link: str, pwd: str = "") -> dict:
         """打开分享：解析 → 取 stoken → 列根目录文件，返回统一 meta。

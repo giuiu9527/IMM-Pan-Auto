@@ -1,88 +1,75 @@
 # Pan-Auto 在线更新与发版步骤
 
-方案完全按 `D:\Test Code\软件包更新方式.md`（OpenList 目录 + `update.json` + 独立 `update.exe`）。**那份文件是唯一标准**，和本文冲突时以它为准。
+方案完全按 `D:\Test Code\软件包更新方式.md`（123 云盘直链 + 独立 `update.exe`）。**那份文件是唯一标准**，和本文冲突时以它为准。
 
 ## 一、结构
 
 | 东西 | 位置 | 说明 |
 |---|---|---|
 | 版本号唯一来源 | `VERSION` | `app/config.py`、`Pan-Auto.spec`（exe VERSIONINFO）、打包名、`update.json` 全从它读 |
-| 更新协议（客户端逻辑） | `app/update_client.py` | 更新源配置、读清单、比版本、下载、SHA-256 校验、写 `.bat`、`cmd /c` 启动。**默认服务器 `DEFAULT_SERVER` 和链接路径 `DEFAULT_CHANNEL` 只写在这里** |
-| 独立更新器 | `updater_main.py` + `app/ui/updater_window.py` → `update.exe` | 与主程序共用 `_internal`，由 `Pan-Auto.spec` 一起打出。带「更新服务器设置」 |
+| 更新协议（客户端逻辑） | `app/update_client.py` | 写死 123 云盘清单直链 `MANIFEST_URL`；读清单、按段比版本、下载、SHA-256 校验、按完整路径结束主程序、写 `.bat`、`cmd /c` 启动 |
+| 独立更新器 | `updater_main.py` + `app/ui/updater_window.py` → `update.exe` | 与主程序共用 `_internal`，由 `Pan-Auto.spec` 一起打出 |
 | 主程序按钮 | `app/ui/main_window.py` → `check_for_updates_manual` | 只做一件事：启动旁边的 `update.exe`（源码版启动 `updater_main.py`）。启动时另有静默检查，只在状态栏提示 |
 | 打包 | `ci/win/package.ps1` | 清空旧构建 → PyInstaller → 校验两个 exe 的 VERSIONINFO = VERSION → `dist/Pan-Auto-v<版本>-portable.zip` + `.sha256` |
-| 发布 | `ci/win/publish_openlist.ps1` | 目录自检 → 传包 → 传 `.sha256` → 刷新并轮询公开链接 → **最后**写 `update.json` → 自检 → 旧版本移进 `历史版本/` |
-| 一键 | `release.ps1 -Version x.y.z` | 写 VERSION → 提交推送 → 打包 → 发布 |
+| 发布（薄壳） | `ci/win/publish.ps1` | 调通用脚本 `D:\Test Code\123pan-更新工具\publish_123pan.js` 上传到 `IMM-软件/Pan-Auto`，并按规范第 6 节跑三条 curl 自检 |
+| 一键发版 | `release.ps1 -Version x.y.z` | 写 VERSION → 提交推送 → 打包 → 发布 |
 
-## 二、更新源（服务器地址可自定义）
+## 二、网盘目录与直链
 
-客户端把「去哪更新」拆成两段：
-
-| 字段 | 默认值（`app/update_client.py`） | 含义 |
-|---|---|---|
-| `server` | `DEFAULT_SERVER`（当前 = 规范 2.1 的服务器地址） | 协议+主机+端口。**服务器换 IP 时用户改这个** |
-| `channel` | `DEFAULT_CHANNEL` = `/sd/xIitmuVC/` | `/Pan-Auto` 的公开只读分享（旧模式，规范 2.2 表）。以 `/` 结尾 → 清单 = `server + channel + update.json`；不以 `/` 结尾 → 视为签名直链，清单 = `server + channel` |
-
-- 用户配置：`%APPDATA%\Pan-Auto\update_config.json`（`{"server": "...", "channel": "..."}`，都可省略），优先于默认值。不在程序目录，整包覆盖不会冲掉；发布包里没有它。
-- 界面：`update.exe` →「更新服务器设置」：改地址、高级里改链接路径、测试连接、保存、恢复默认。检查失败时窗口直接给「修改服务器地址」按钮，并显示当前用的服务器。
-- 命令行：`update.exe --server http://新IP:5244` 写入配置后正常检查更新（批量改用）。
-- 清单里只有文件名 `archive`（与清单同目录）或不含主机的 `archive_path`/`checksum_path`，**任何字段都不带服务器地址**。
-
-### 换服务器 IP 时（规范第 0 节）
-
-1. `setx OPENLIST_BASE_URL "http://新IP:5244"`，重开终端（发布脚本读它）。
-2. 改 `app/update_client.py` 的 `DEFAULT_SERVER`，发一个新版本（只影响全新安装）。
-3. 已安装的用户：`update.exe` →「更新服务器设置」填新地址 → 测试连接 → 保存。
-4. OpenList 是连数据迁移的，`/sd/xIitmuVC/` 分享照常可用；如果是重装的，分享需要重建并改 `DEFAULT_CHANNEL`。
-
-全项目里服务器 IP 只允许出现在 `DEFAULT_SERVER` 和发布脚本的兜底常量两处。
-
-## 三、服务端
-
-OpenList 的 `/Pan-Auto`（API 视角，真实路径是账号 base_path `/谷歌云盘/软件收集/myAPP` 下的 `Pan-Auto`），和其它软件目录平级，脚本里写死，**不读任何环境变量决定目录**。账号密码在用户环境变量 `OPENLIST_USERNAME` / `OPENLIST_PASSWORD`，不进源码、不进日志、不进包。
+- 网盘目录：`IMM-软件/Pan-Auto`（纯英文，写死在 `ci/win/publish.ps1`）
+- 清单直链（写死在 `app/update_client.py`）：
+  `https://1836258598.cdn.123clouddisk.com/1836258598/IMM-%E8%BD%AF%E4%BB%B6/Pan-Auto/update.json`
 
 ```
-/Pan-Auto/
+IMM-软件/Pan-Auto/
 ├─ update.json
 ├─ Pan-Auto-v<当前>-portable.zip
-├─ Pan-Auto-v<当前>-portable.zip.sha256
-└─ 历史版本/        ← 旧版本由发布脚本移进来（只移动，不删除；要删手动删）
+└─ Pan-Auto-v<当前>-portable.zip.sha256
 ```
 
-公开分享 `xIitmuVC` 是首次接入时用 `POST /api/share/create` 建的（`files` 必须写真实绝对路径 `/谷歌云盘/软件收集/myAPP/Pan-Auto`，否则 permission denied）。分享目录本身 `/sd/xxx/` 访问 500 是正常的，只有文件路径才 200。
+- 通用发布脚本默认保留最近 3 个旧版本包，更旧的自动清理（`--keep 0` 不清理）。
+- **旧版本迁移提示**：`≤3.0.8` 的旧版客户端还指向已废弃的旧更新地址，无法自动升级，必须手动安装一次 `≥3.0.9`。
 
-## 四、每次发版
+## 三、每次发版
 
 ```powershell
-# 1. 把本次改动写进 RELEASE_NOTES.md 最上面一节（发布脚本把这一节原样放进 update.json 的 notes；
-#    notes 里不要写 http:// 或 IP，脚本会拒绝）
-# 2. 一键发版
-.\release.ps1 -Version 3.0.2
+# 1. 把本次改动写进 RELEASE_NOTES.md 最上面一节（发布脚本默认取这一节放进 update.json 的 notes）
+# 2. 一键发版（写 VERSION -> 提交推送 -> 打包 -> 发布到 123 云盘并自检）
+.\release.ps1 -Version 3.0.9
+
+# 也可以单独操作：
+.\ci\win\package.ps1
+.\ci\win\publish.ps1 -Check     # 只看不改：检查网盘账号、目录、文件列表、有无错位目录
+.\ci\win\publish.ps1 -New       # 首次发布建目录时加一次即可
+.\ci\win\publish.ps1            # 发布当前 VERSION 对应的 zip
 ```
 
-脚本会自己验证（规范 7.4）：公开链接的 `update.json` 版本号、zip 是否 200/206、公开 `.sha256` 与本地包一致。**脚本报成功后，再用一台装了旧版的机器点「检查更新」实际升一次**，确认能更新并重启到新版本。
+发布后必须确认（`ci/win/publish.ps1` 会自动执行这三条验证）：
 
-轮询公开链接超时（20 次 × 10 秒）会报错且**不写清单**，等几分钟重跑 `ci\win\publish_openlist.ps1` 即可，不用重新打包。
+```powershell
+curl.exe -s "https://1836258598.cdn.123clouddisk.com/1836258598/IMM-%E8%BD%AF%E4%BB%B6/Pan-Auto/update.json"
+curl.exe -s -r 0-3 "<archive_url>"          # 应以 PK 开头
+curl.exe -s "<checksum_url>"                # 与本地 Get-FileHash 一致
+```
 
-## 五、客户端流程（update.exe）
+**脚本报成功 ≠ 客户端能更新**，重要版本发完应再用旧版实际点一次「检查更新」确认能更新并重启到新版本。
 
-1. 读更新源配置，拼出清单地址。
-2. 本地版本：读 `Pan-Auto.exe` 的 VERSIONINFO，读不到退回 `_internal/VERSION`，再退回编译进去的值。
-3. `GET` 清单；缺 `version` 或 `archive`/`archive_path` 一律拒绝。失败 → 显示错误 +「修改服务器地址」。
-4. 去 `v` 前缀按 `.` 拆成整数逐段比（不比字符串）。
-5. 有新版本 → 显示 `当前 → 新版本` + `notes`，等用户点「立即更新」。
-6. 下载到 `%TEMP%\Pan-Auto-update\`（先 `.part` 再改名），有进度，可取消。
-7. `GET` `.sha256` 比对，不一致删 zip 报错。
-8. 先通过命名管道（`app/single_instance.py`）让主程序**正常退出**（收托盘图标、停调度器），6 秒内没退再 `taskkill /F /IM Pan-Auto.exe`。强杀会在通知区留幽灵图标。
-9. 写临时 `.bat`（UTF-8、首行 `@echo off`、第二行 `chcp 65001`），用 **`cmd.exe /c`** 启动，失败弹窗；自己退出。
-   - 与规范「UTF-8 带 BOM」不同：实测带 BOM 时 cmd 把首行读成 `﻿@echo off` 报错、回显关不掉；不带 BOM + `chcp 65001` 中文输出和 `update.log` 都正常。
-10. `.bat`：等旧进程退出 → `Expand-Archive` 到临时目录 → `xcopy /Y /E /H /C /I` 覆盖程序目录 → `start Pan-Auto.exe` → 删 zip 和自己。输出在程序目录 `update.log`。
+## 四、客户端流程（update.exe）
 
-本地调试：设环境变量 `PAN_AUTO_UPDATE_BASE=http://127.0.0.1:8765/` 指向本机 `python -m http.server` 目录（放 `update.json`、zip、`.sha256`），就能不碰服务器走完整流程。
+1. 读本地版本：优先 `Pan-Auto.exe` 的 VERSIONINFO，读不到退回 `_internal/VERSION`，再退回编译进去的常量。
+2. `GET` 清单直链（超时 15 秒）；缺 `version` 或 `archive_url` 一律拒绝。
+3. 去 `v` 前缀按 `.` 拆成整数逐段比（不比字符串）。
+4. 有新版本 → 显示 `当前 → 新版本` + `notes`，用户点「立即更新」（清单带 `"force": true` 或启动带 `--auto` 时自动开始）。
+5. 下载 zip 到 `%TEMP%\Pan-Auto-update\`（先 `.part` 再改名），显示进度，可取消。
+6. `GET` `.sha256` 比对（取第一个空格前的 64 位小写 hex），不一致删 zip 报错拒绝安装。
+7. 先通过命名管道（`app/single_instance.py`）请主程序正常退出（收托盘、停调度器），6 秒内没退再**按主程序完整路径**强杀，避免误杀其他目录的同名实例。
+8. 写临时 `.bat`（UTF-8 无 BOM + `@echo off` + `chcp 65001`），经 **`cmd.exe /c`** 启动，自己退出。
+9. `.bat`：等旧进程退出（同样按目标目录前缀精准清理残留进程）→ `Expand-Archive` 解压到 `%TEMP%` 临时目录 → `xcopy /Y /E /H /C /I` 覆盖程序目录 → `start Pan-Auto.exe` → 删 zip 和自己。输出记录在程序目录 `update.log`。
 
-## 六、铁律
+本地调试：设环境变量 `PAN_AUTO_UPDATE_BASE=http://127.0.0.1:8765/` 指向本机 `python -m http.server` 目录（放 `update.json`、zip、`.sha256`），即可不碰线上走完整流程。
+
+## 五、铁律
 
 - `.bat` 不能被 `Popen([bat])` 直接启动，必须 `cmd.exe /c`；`for /d %%I` 恰好两个 `%`，`del "%~f0"` 一个 `%`。改了 `build_install_bat` 模板必须把生成出来的字节写成 `.bat` 用 `cmd /c` 真跑一遍。
-- 打包脚本先删 `dist\Pan-Auto` 再构建，并校验 exe 时间戳与 VERSIONINFO，防历史残留。
-- 发布顺序不能调换；`update.json` 永远最后写；脚本里不许有删除调用。
-- 纯 HTTP，SHA-256 只防传坏不防篡改；以后加固：先 HTTPS，再给清单签名。
+- 打包脚本先删 `dist\Pan-Auto` 再构建，并校验 exe 时间戳与 VERSIONINFO，防历史残留；包里不能有 `update.log`、用户配置或凭据。
+- 发布顺序（包 → `.sha256` → 轮询直链 → 最后覆盖 `update.json`）由通用脚本保证，不要绕开通用脚本自写上传逻辑。

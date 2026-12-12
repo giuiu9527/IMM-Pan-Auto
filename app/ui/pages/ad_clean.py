@@ -1,8 +1,7 @@
-"""广告清理页：扫描网盘文件夹里命中广告关键词的文件/文件夹，勾选后删除。
+"""广告清理页（V4.0）：顶部双页签拆分「自动同步广告规则」与「手动扫描清理」，彻底消除窄栏裁切。
 
 关键词与「自动同步」的去广告共用同一份配置（app_settings.ad_keywords）。
 """
-import re
 from collections import deque
 
 from PySide6.QtWidgets import (
@@ -10,7 +9,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QHBoxLayout,
     QLineEdit,
-    QComboBox,
     QCheckBox,
     QPlainTextEdit,
     QTableWidget,
@@ -33,8 +31,8 @@ from app.ui.netdisk_browser import NetdiskBrowser
 from app.ui.widgets import (
     ComboBox,
     card, field_group, button, square_button, icon_button, input_with_button,
-    PageHeader, TwoColumn, scroll_wrap, setup_table, table_frame, fmt_size,
-    EmptyState, label, hint,
+    PageHeader, SegmentBar, setup_table, table_frame, fmt_size,
+    EmptyState, label, hint, page_root, hline,
 )
 
 
@@ -117,46 +115,57 @@ class AdCleanPage(QWidget):
         super().__init__()
         self._workers = []
         self._matched = []
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(TwoColumn(self._build_form(), self._build_right(), left_width=440))
-        self.refresh_accounts()
 
-    def _build_form(self) -> QWidget:
-        left = QWidget()
-        lay = QVBoxLayout(left)
-        lay.setContentsMargins(24, 20, 10, 20)
-        lay.setSpacing(12)
-        lay.addWidget(PageHeader("广告清理", "设置自动同步遇到广告怎么处理；也可手动扫描文件夹删除广告"))
+        root = page_root(self, margins=(24, 20, 24, 18), spacing=14)
 
-        body = QWidget()
-        bl = QVBoxLayout(body)
-        bl.setContentsMargins(0, 0, 0, 0)
-        bl.setSpacing(12)
+        self.page_header = PageHeader("广告清理", "配置自动同步的广告过滤规则，或手动扫描网盘文件夹删除广告")
+        self.tab_bar = SegmentBar([("rules", "自动同步广告规则"), ("scan", "手动扫描清理")], "rules")
+        self.tab_bar.setFixedWidth(300)
+        self.tab_bar.changed.connect(self._switch_tab)
+        self.page_header.add_action(self.tab_bar)
+        root.addWidget(self.page_header)
 
-        # 输入停顿 0.6 秒就自动保存：以前必须点「保存」或「扫描」才生效，
-        # 填完关键词直接去同步 = 用的还是旧关键词（这就是「自定义广告词没生效」）
+        # 输入停顿 0.6 秒自动保存
         self._kw_timer = QTimer(self)
         self._kw_timer.setSingleShot(True)
         self._kw_timer.setInterval(600)
         self._kw_timer.timeout.connect(self._persist_keywords)
 
-        # ---- 卡片 1（最上面）：自动同步遇到广告怎么处理 + 广告词 ----
-        form = card()
-        fl = QVBoxLayout(form)
-        fl.setContentsMargins(18, 16, 18, 18)
-        fl.setSpacing(14)
+        self.main_stack = QStackedWidget()
+        self.main_stack.addWidget(self._build_rules_tab())
+        self.main_stack.addWidget(self._build_scan_tab())
+        root.addWidget(self.main_stack, 1)
+
+        self.refresh_accounts()
+
+    def _switch_tab(self, key: str):
+        self.main_stack.setCurrentIndex(0 if key == "rules" else 1)
+
+    # ================= 页签 1：自动同步广告规则 =================
+    def _build_rules_tab(self) -> QWidget:
+        page = QWidget()
+        cols = QHBoxLayout(page)
+        cols.setContentsMargins(0, 0, 0, 0)
+        cols.setSpacing(14)
+
+        # 左卡：处理方式 + 兜底名字 + 白名单 + 保存状态
+        left_card = card()
+        ll = QVBoxLayout(left_card)
+        ll.setContentsMargins(20, 18, 20, 18)
+        ll.setSpacing(14)
+        ll.addWidget(label("命中后处理策略", "SectionTitle"))
 
         self.action = ComboBox()
-        self.action.addItem("改名：按下面的广告词规则改掉广告名字", adfilter.ACTION_REPLACE)
+        self.action.addItem("改名：按右侧广告词规则改掉广告名字", adfilter.ACTION_REPLACE)
         self.action.addItem("跳过：不转存（网盘里已有的会被删除）", adfilter.ACTION_SKIP)
         cur = db.get_setting("ad_action", adfilter.ACTION_SKIP)
-        if cur == adfilter.ACTION_RENAME:      # 3.0.5 的「整个改名」并入改名模式
+        if cur == adfilter.ACTION_RENAME:
             cur = adfilter.ACTION_REPLACE
         self.action.setCurrentIndex(max(0, self.action.findData(cur)))
-        fl.addWidget(field_group("命中广告后（自动同步）", self.action,
-                                 "改设置后，下一次同步会把网盘里已有的广告文件/文件夹按新规则处理。"
-                                 "仅对分享链接任务生效，好友 / 群任务仍按跳过处理。"))
+        ll.addWidget(field_group(
+            "命中广告后（自动同步）", self.action,
+            "改设置后，下一次同步会把网盘里已有的广告文件/文件夹按新规则处理。仅对分享链接任务生效，好友 / 群任务仍按跳过处理。",
+        ))
 
         self.action_text = QLineEdit(db.get_setting("ad_action_text", ""))
         self.action_text.setPlaceholderText("如：资料（不填 = 只删掉命中的广告词）")
@@ -164,31 +173,47 @@ class AdCleanPage(QWidget):
             "兜底名字", self.action_text,
             "广告词没写「=替换内容」时，命中后整个名字改成它（文件保留扩展名，重名自动加 (2)）。",
         )
-        fl.addWidget(self.fallback_group)
-
-        self.kw_input = QPlainTextEdit()
-        self.kw_input.setPlainText(db.get_setting("ad_keywords", DEFAULT_AD_KEYWORDS))
-        self.kw_input.setFixedHeight(130)
-        fl.addWidget(field_group(
-            "广告关键词", self.kw_input,
-            "一行一个。写成「广告词=替换内容」只换掉这几个字（如 家瘦猴=资料；「家瘦猴=」表示删掉）；"
-            "只写广告词就走上面的兜底名字。手动扫描清理也用这份词表。",
-        ))
+        ll.addWidget(self.fallback_group)
 
         self.wl_input = QPlainTextEdit()
         self.wl_input.setPlainText(db.get_setting("ad_whitelist", ""))
-        self.wl_input.setFixedHeight(64)
+        self.wl_input.setMinimumHeight(90)
         self.wl_input.setPlaceholderText("如：我的公众号名、你的推广品牌…")
-        fl.addWidget(field_group("白名单关键词", self.wl_input,
-                                 "命中白名单的文件绝不处理，用来保护你自己插入的广告。"))
+        ll.addWidget(field_group(
+            "白名单关键词", self.wl_input,
+            "命中白名单的文件绝不处理，用来保护你自己插入的广告。",
+        ), 1)
 
-        kwrow = QHBoxLayout()
+        ll.addWidget(hline())
+        foot = QHBoxLayout()
+        foot.setSpacing(10)
         self.save_state = hint("")
-        kwrow.addWidget(self.save_state, 1)
-        save_kw = button("保存", "Ghost", "check")
+        foot.addWidget(self.save_state, 1)
+        save_kw = button("立即保存", "Primary", "check")
         save_kw.clicked.connect(self.save_keywords)
-        kwrow.addWidget(save_kw)
-        fl.addLayout(kwrow)
+        foot.addWidget(save_kw)
+        ll.addLayout(foot)
+        cols.addWidget(left_card, 5)
+
+        # 右卡：广告关键词词表（大编辑区，无需滚动裁切）
+        right_card = card()
+        rl = QVBoxLayout(right_card)
+        rl.setContentsMargins(20, 18, 20, 18)
+        rl.setSpacing(10)
+        rhead = QHBoxLayout()
+        rhead.addWidget(label("广告关键词词表", "SectionTitle"), 1)
+        rhead.addWidget(label("支持「广告词=替换内容」语法", "Hint"))
+        rl.addLayout(rhead)
+
+        self.kw_input = QPlainTextEdit()
+        self.kw_input.setPlainText(db.get_setting("ad_keywords", DEFAULT_AD_KEYWORDS))
+        rl.addWidget(self.kw_input, 1)
+
+        rl.addWidget(hint(
+            "一行一个或逗号分隔。写成「广告词=替换内容」只换掉这几个字（如 家瘦猴=资料；「家瘦猴=」表示删掉）；"
+            "只写广告词则按左侧处理方式执行。支持全角半角、空格与 I/l/1 混淆容错，手动扫描清理也共用这份词表。"
+        ))
+        cols.addWidget(right_card, 7)
 
         self.kw_input.textChanged.connect(self._kw_timer.start)
         self.wl_input.textChanged.connect(self._kw_timer.start)
@@ -196,66 +221,75 @@ class AdCleanPage(QWidget):
         self.action.currentIndexChanged.connect(self._on_action_changed)
         self._on_action_changed(persist=False)
         self._show_save_state(saved=db.get_setting("ad_keywords", None) is not None)
-        bl.addWidget(form)
+        return page
 
-        # ---- 卡片 2：手动扫描清理 ----
-        scan_card = card()
-        sl = QVBoxLayout(scan_card)
-        sl.setContentsMargins(18, 16, 18, 18)
-        sl.setSpacing(14)
-        sl.addWidget(label("手动扫描清理", "SectionTitle"))
+    # ================= 页签 2：手动扫描清理 =================
+    def _build_scan_tab(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(12)
+
+        # 顶部筛选工具条卡片
+        bar_card = card()
+        bl = QHBoxLayout(bar_card)
+        bl.setContentsMargins(16, 12, 16, 12)
+        bl.setSpacing(12)
 
         self.account = ComboBox()
-        sl.addWidget(field_group("账号", self.account))
+        self.account.setMinimumWidth(190)
+        bl.addWidget(self.account, 2)
 
         self.folder_edit = QLineEdit("/")
+        self.folder_edit.setPlaceholderText("要扫描的文件夹路径，如 /学习资料")
         pick = square_button("folder", "浏览网盘选择文件夹")
         pick.clicked.connect(self.pick_folder)
-        sl.addWidget(field_group("要清理的文件夹", input_with_button(self.folder_edit, pick)))
+        bl.addWidget(input_with_button(self.folder_edit, pick), 3)
 
-        self.recursive = QCheckBox("包括子文件夹（递归扫描，最多 1000 个目录）")
+        self.recursive = QCheckBox("递归子目录")
+        self.recursive.setToolTip("包括子文件夹（最多扫描 1000 个目录）")
         self.recursive.setChecked(True)
-        sl.addWidget(self.recursive)
-        bl.addWidget(scan_card)
-        bl.addStretch()
-        lay.addWidget(scroll_wrap(body), 1)
+        bl.addWidget(self.recursive)
 
-        self.scan_btn = button("扫描广告文件", "PrimaryLarge", "search")
+        self.scan_btn = button("扫描广告文件", "Primary", "search")
         self.scan_btn.clicked.connect(self.scan)
-        lay.addWidget(self.scan_btn)
-        return left
+        bl.addWidget(self.scan_btn)
+        lay.addWidget(bar_card)
 
-    def _build_right(self) -> QWidget:
+        # 下方结果区 / 目录浏览区切换
         self.right_stack = QStackedWidget()
         self.right_stack.addWidget(self._build_result_page())
         self.right_stack.addWidget(self._build_folder_page())
-        return self.right_stack
+        lay.addWidget(self.right_stack, 1)
+        return page
 
     def _build_result_page(self) -> QWidget:
         page = QWidget()
         rl = QVBoxLayout(page)
-        rl.setContentsMargins(10, 20, 24, 20)
-        rl.setSpacing(12)
-        self.header = PageHeader("命中的广告文件", "先选文件夹，点「扫描广告文件」")
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(10)
+
+        self.header = PageHeader("命中的广告文件", "先选好账号与文件夹，点「扫描广告文件」")
         rl.addWidget(self.header)
 
         self.result_stack = QStackedWidget()
-        self.empty = EmptyState("eraser", "还没有扫描", "扫描结果会列在这里，默认全选，取消勾选可保留")
+        self.empty = EmptyState("eraser", "还没有扫描", "扫描结果会全宽列在这里，默认全选，取消勾选可保留")
         self.result_stack.addWidget(self.empty)
 
         c = card()
         cl = QVBoxLayout(c)
-        cl.setContentsMargins(8, 8, 8, 8)
-        cl.setSpacing(8)
+        cl.setContentsMargins(10, 10, 10, 10)
+        cl.setSpacing(10)
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["文件 / 文件夹", "大小", "所在目录"])
-        setup_table(self.table, row_height=38)
+        setup_table(self.table, row_height=42)
         hh = self.table.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.Stretch)
         hh.setSectionResizeMode(1, QHeaderView.Fixed)
         hh.setSectionResizeMode(2, QHeaderView.Stretch)
-        self.table.setColumnWidth(1, 90)
-        cl.addWidget(self.table, 1)
+        self.table.setColumnWidth(1, 96)
+        cl.addWidget(table_frame(self.table), 1)
+
         foot = QHBoxLayout()
         foot.setSpacing(8)
         sel = button("全选", "Ghost")
@@ -277,8 +311,8 @@ class AdCleanPage(QWidget):
     def _build_folder_page(self) -> QWidget:
         page = QWidget()
         rl = QVBoxLayout(page)
-        rl.setContentsMargins(10, 20, 24, 20)
-        rl.setSpacing(12)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(10)
         head = PageHeader("选择文件夹", "双击进入文件夹，选好后点「使用此文件夹」")
         close = icon_button("x", theme.TEXT_2, "返回")
         close.clicked.connect(lambda: self.right_stack.setCurrentIndex(0))
@@ -329,12 +363,13 @@ class AdCleanPage(QWidget):
     def _show_save_state(self, saved: bool):
         n = len(parse_keywords(self.kw_input.toPlainText()))
         if saved:
-            self.save_state.setText(f"已自动保存：{n} 个关键词，自动同步立即按此生效")
+            self.save_state.setText(f"已自动保存：{n} 个关键词，自动同步立即生效")
+            self.save_state.setStyleSheet(f"color:{theme.SUCCESS};")
         else:
-            self.save_state.setText("当前显示的是默认词表（还没保存过）。改动任意内容会自动保存")
+            self.save_state.setText("当前显示的是默认词表（未保存过），改动后自动保存")
+            self.save_state.setStyleSheet(f"color:{theme.WARNING};")
 
     def hideEvent(self, e):
-        # 切走页面时把还没来得及自动保存的内容落盘
         if self._kw_timer.isActive():
             self._kw_timer.stop()
             self._persist_keywords()
@@ -366,7 +401,7 @@ class AdCleanPage(QWidget):
             return
         kws = _parse_keywords(self.kw_input.toPlainText())
         if not kws:
-            QMessageBox.warning(self, "提示", "请先填写广告关键词")
+            QMessageBox.warning(self, "提示", "请先在「自动同步广告规则」里填写广告关键词")
             return
         db.set_setting("ad_keywords", self.kw_input.toPlainText().strip())
         db.set_setting("ad_whitelist", self.wl_input.toPlainText().strip())

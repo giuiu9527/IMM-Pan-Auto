@@ -73,11 +73,16 @@ class LoginWorker(QThread):
         self._kill()
 
     def _kill(self):
-        if self._proc and self._proc.poll() is None:
+        proc = self._proc
+        if proc and proc.poll() is None:
             try:
-                self._proc.terminate()
+                proc.terminate()
+                proc.wait(timeout=1.5)
             except Exception:  # noqa: BLE001
-                pass
+                try:
+                    proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
 
 
 class LoginDialog(QDialog):
@@ -130,10 +135,23 @@ class LoginDialog(QDialog):
             )
         self.reject()
 
+    def _stop_worker(self):
+        w = self._worker
+        if w and w.isRunning():
+            try:
+                w.done.disconnect(self._on_done)
+            except (TypeError, RuntimeError):
+                pass
+            w.stop()
+            w.wait(3000)
+
     def reject(self):
-        if self._worker and self._worker.isRunning():
-            self._worker.stop()
+        self._stop_worker()
         super().reject()
+
+    def closeEvent(self, event):
+        self._stop_worker()
+        super().closeEvent(event)
 
     def _prompt_install(self):
         box = QMessageBox(self)

@@ -76,7 +76,7 @@ class BatchRenamePage(QWidget):
 
         body = QWidget()
         bl = QVBoxLayout(body)
-        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setContentsMargins(0, 0, 6, 8)
         bl.setSpacing(12)
 
         form = card()

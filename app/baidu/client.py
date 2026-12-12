@@ -195,8 +195,8 @@ class BaiduPanClient:
     def move_files(self, file_paths: list[str], target_dir: str) -> dict:
         """把网盘内已有文件/文件夹移动到 target_dir（保持原名）。
 
-        移动到已存在同名文件夹时，百度会合并（把内容并进去），
-        用于「转存后去掉外层壳」时把叶子文件夹并入最终目录。
+        注意：百度 move 到已存在同名文件夹会报 -8 不会自动合并，
+        需要合并目录时请走 `merge_move_into`。
         """
         bd = self.get_bdstoken()
         filelist = []
@@ -374,7 +374,9 @@ class BaiduPanClient:
         if r.get("errno") not in (0, None):
             raise RuntimeError(_share_err(r.get("errno"), "删除失败"))
         if r.get("taskid"):
-            self.wait_task(r["taskid"])
+            st = self.wait_task(r["taskid"])
+            if st.get("status") == "failed":
+                raise RuntimeError(f"删除任务失败：{st}")
 
     def merge_move_into(self, src_dir: str, dst_dir: str) -> int:
         """把 src_dir 里的所有内容并入 dst_dir（递归处理同名文件夹冲突）。
@@ -585,13 +587,12 @@ class BaiduPanClient:
             params["root"] = 0
         else:
             params["root"] = 1
-        r = self.s.get(
+        d = self._get_json(
             "https://pan.baidu.com/share/list",
             params=params,
             headers={"Referer": "https://pan.baidu.com/"},
             timeout=20,
         )
-        d = r.json()
         if d.get("errno") not in (0, None):
             raise RuntimeError(_share_err(d.get("errno"), "获取分享文件列表失败"))
         return d.get("list", [])
@@ -650,12 +651,11 @@ class BaiduPanClient:
         return out
 
     def _friends_page(self, start: int, limit: int) -> list[dict]:
-        r = self.s.get(
+        d = self._get_json(
             "https://pan.baidu.com/mbox/relation/getfollowlist",
             params=self._mbox_params({"start": start, "limit": limit, "type": 2}),
             timeout=20,
         )
-        d = r.json()
         if d.get("errno") not in (0, None):
             raise RuntimeError(_share_err(d.get("errno"), "获取好友列表失败"))
         out = []
@@ -675,14 +675,13 @@ class BaiduPanClient:
 
     def list_friend_files(self, friend_uk: str, page: int = 1, num: int = 50) -> list[dict]:
         """与某好友的聊天记录里含文件的消息：返回 [{msg_id, from_uk, ctime, files}]。"""
-        r = self.s.get(
+        d = self._get_json(
             "https://pan.baidu.com/mbox/msg/getrecord",
             params=self._mbox_params(
                 {"to_uk": friend_uk, "page": page, "num": num, "desc": 1}
             ),
             timeout=20,
         )
-        d = r.json()
         if d.get("errno") not in (0, None):
             raise RuntimeError(_share_err(d.get("errno"), "获取聊天文件失败"))
         return _parse_msg_records(_msg_list(d.get("records")), default_from=friend_uk)
@@ -719,12 +718,11 @@ class BaiduPanClient:
         return out
 
     def _groups_page(self, start: int, limit: int) -> list[dict]:
-        r = self.s.get(
+        d = self._get_json(
             "https://pan.baidu.com/mbox/group/list",
             params=self._mbox_params({"start": start, "limit": limit}),
             timeout=20,
         )
-        d = r.json()
         if d.get("errno") not in (0, None):
             raise RuntimeError(_share_err(d.get("errno"), "获取群组列表失败"))
         out = []
@@ -743,12 +741,11 @@ class BaiduPanClient:
 
     def list_group_files(self, gid: str, limit: int = 50) -> list[dict]:
         """群里分享/发送的文件消息：返回 [{msg_id, from_uk, ctime, files}]。"""
-        r = self.s.get(
+        d = self._get_json(
             "https://pan.baidu.com/mbox/group/listshare",
             params=self._mbox_params({"gid": gid, "limit": limit, "type": 2, "desc": 1}),
             timeout=20,
         )
-        d = r.json()
         if d.get("errno") not in (0, None):
             raise RuntimeError(_share_err(d.get("errno"), "获取群文件失败"))
         return _parse_msg_records(_msg_list(d.get("records")), default_from="")
@@ -776,12 +773,11 @@ class BaiduPanClient:
             }
             if gid:
                 extra["gid"] = gid
-            r = self.s.get(
+            d = self._get_json(
                 "https://pan.baidu.com/mbox/msg/shareinfo",
                 params=self._mbox_params(extra),
                 timeout=20,
             )
-            d = r.json()
             if d.get("errno") not in (0, None):
                 raise RuntimeError(_share_err(d.get("errno"), "读取文件夹失败"))
             recs = d.get("records") or []
@@ -902,8 +898,15 @@ class BaiduPanClient:
                 "ok_fs_ids": ok_ids}
 
     def rename_in_dir(self, target_ref: str, old_name: str, new_name: str) -> None:
-        """转存后按文件名改名（target_ref 为目录路径）。"""
-        self.rename(_join_path(target_ref, old_name), new_name)
+        """转存后按文件名改名（target_ref 为目录路径）；失败上抛。"""
+        d = self.rename(_join_path(target_ref, old_name), new_name)
+        errno = d.get("errno")
+        if errno not in (0, None):
+            raise RuntimeError(_share_err(errno, "改名失败"))
+        if d.get("taskid"):
+            st = self.wait_task(d["taskid"])
+            if st.get("status") == "failed":
+                raise RuntimeError(f"改名任务失败：{st}")
 
     def rename_item(self, item: dict, newname: str) -> dict:
         """按列目录项改名（批量重命名页用）。"""

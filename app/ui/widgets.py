@@ -247,10 +247,10 @@ class PageHeader(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(12)
         col = QVBoxLayout()
-        col.setSpacing(2)
+        col.setSpacing(3)
         self.title = label(title, "PageTitle")
         col.addWidget(self.title)
-        self.subtitle = label(subtitle, "PageSubtitle")
+        self.subtitle = ElidedLabel(subtitle, "PageSubtitle")
         self.subtitle.setVisible(bool(subtitle))
         col.addWidget(self.subtitle)
         lay.addLayout(col, 1)
@@ -412,21 +412,26 @@ def table_frame(table: QWidget) -> QFrame:
 
 
 def two_line_cell(title: str, sub: str, icon: str = "", icon_color: str = "") -> QWidget:
-    """表格单元：两行文字（主标题 + 灰色副标题），可带左侧图标；超长省略。"""
+    """表格单元：两行文字（主标题 + 灰色副标题），可带左侧圆角图标徽章；超长省略。"""
     w = QWidget()
     lay = QHBoxLayout(w)
-    lay.setContentsMargins(10, 0, 8, 0)
-    lay.setSpacing(8)
+    lay.setContentsMargins(12, 6, 10, 6)
+    lay.setSpacing(10)
     if icon:
+        c = icon_color or theme.MUTED
         ic = QLabel()
-        ic.setPixmap(make_pixmap(icon, icon_color or theme.MUTED, 16))
-        ic.setFixedWidth(18)
+        ic.setFixedSize(34, 34)
+        ic.setAlignment(Qt.AlignCenter)
+        if c.startswith("#") and len(c) == 7:
+            r, g, b = int(c[1:3], 16), int(c[3:5], 16), int(c[5:7], 16)
+            ic.setStyleSheet(f"background:rgba({r},{g},{b},0.11); border-radius:9px;")
+        ic.setPixmap(make_pixmap(icon, c, 16))
         lay.addWidget(ic)
     col = QVBoxLayout()
-    col.setSpacing(0)
+    col.setSpacing(2)
     col.setContentsMargins(0, 0, 0, 0)
     t = ElidedLabel(title)
-    t.setStyleSheet("font-weight:600;")
+    t.setStyleSheet("font-weight:600; font-size:13px;")
     s = ElidedLabel(sub, "Hint")
     col.addWidget(t)
     col.addWidget(s)

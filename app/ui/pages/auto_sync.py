@@ -1,22 +1,26 @@
-"""自动同步页：左侧任务表单（分享链接 / 群文件夹），右侧任务列表。"""
+"""自动同步页（V4.0）：全宽任务列表 + 状态筛选搜索 + 独立新建/编辑任务弹窗。
+
+去掉旧版常驻左侧窄表单，把完整宽度留给任务列表，彻底解决任务名、路径与频率下拉截断问题。
+"""
 import json
 
 from PySide6.QtWidgets import (
     QWidget,
+    QDialog,
     QVBoxLayout,
     QHBoxLayout,
     QLineEdit,
-    QComboBox,
     QCheckBox,
     QTableWidget,
-    QTableWidgetItem,
     QHeaderView,
     QMessageBox,
     QStackedWidget,
     QSizePolicy,
     QMenu,
+    QPushButton,
+    QButtonGroup,
 )
-from PySide6.QtCore import Qt, QThread, Signal, QEvent, QTimer
+from PySide6.QtCore import Qt, QThread, Signal, QTimer
 
 from app import db
 from app import theme
@@ -32,8 +36,9 @@ from app.ui.group_picker import GroupPickerPopup
 from app.ui.widgets import (
     ComboBox,
     card, field_group, hint, button, square_button, icon_button, input_with_button,
-    SegmentBar, PageHeader, TwoColumn, scroll_wrap, setup_table, table_frame,
-    actions_cell, pill_cell, fmt_time, InfoBox, two_line_cell,
+    SegmentBar, PageHeader, scroll_wrap, setup_table, table_frame,
+    actions_cell, pill_cell, fmt_time, InfoBox, two_line_cell, page_root,
+    EmptyState, hline, ElidedLabel,
 )
 
 DEFAULT_INTERVAL = "hourly"
@@ -54,6 +59,21 @@ def _short_time(ts) -> str:
     return fmt_time(ts)
 
 
+def _ad_status_summary() -> tuple[str, bool]:
+    """返回 (广告规则摘要文案, 是否已保存自定义词)。"""
+    kws = ad_keywords()
+    custom = db.get_setting("ad_keywords", None) is not None
+    action, text = ad_action(), ad_action_text()
+    if action == "skip":
+        how = "命中后跳过"
+    else:
+        n_rep = len(ad_replacements())
+        fallback = f"整名改「{text}」" if text else "删掉命中词"
+        how = f"改名（{n_rep} 词替换，余{fallback}）" if n_rep else f"改名（{fallback}）"
+    src = f"{len(kws)} 个自定义广告词" if custom else f"默认词表 {len(kws)} 词（未自定义）"
+    return f"广告过滤：{src} · {how}", custom
+
+
 class TransferWorker(QThread):
     finished_task = Signal(dict)
 
@@ -65,56 +85,55 @@ class TransferWorker(QThread):
         self.finished_task.emit(run_task(self.task))
 
 
-class AutoSyncPage(QWidget):
-    tasks_changed = Signal()
-    open_ad_settings = Signal()   # 「设置广告词」→ 主窗口切到广告清理页
+class TaskFormDialog(QDialog):
+    """新建 / 编辑同步任务弹窗（宽敞布局，内置网盘目录选择页，无滚动裁切）。"""
 
-    def __init__(self):
-        super().__init__()
-        self.editing_id = None
+    open_ad_settings = Signal()
+
+    TARGET_HINT_GROUP = "群文件夹会落到「保存位置/文件夹名」，多次同步就地更新，不再生成副本"
+
+    def __init__(self, parent=None, task: dict | None = None):
+        super().__init__(parent)
+        self.editing_id = task["id"] if task else None
         self.mode = "share"
         self.group_ref = None
-        self.scheduler = None  # 主窗口注入，新增任务后可立即唤醒扫描
         self._pickers = []
-        self._workers = []
+        self.saved_data: dict | None = None
 
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(0, 0, 0, 0)
-        self.split = TwoColumn(self._build_form(), self._build_right(), left_width=390,
-                               left_min=340, left_max=520)
-        outer.addWidget(self.split)
+        self.setWindowTitle("编辑同步任务" if self.editing_id else "新建同步任务")
+        self.setMinimumSize(560, 560)
+        self.resize(580, 620)
 
-        # 表格视口一变宽/变窄就重新决定是否隐藏「频率」列（页面自身的 resizeEvent
-        # 早于分栏布局完成，拿到的宽度不准，所以监听视口）
-        self.table.viewport().installEventFilter(self)
-        self.refresh_accounts()
-        self.reload_tasks()
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
 
-    def eventFilter(self, obj, e):
-        if obj is self.table.viewport() and e.type() == QEvent.Resize:
-            self._adapt_columns()
-        return super().eventFilter(obj, e)
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_form_view())
+        self.stack.addWidget(self._build_folder_view())
+        root.addWidget(self.stack, 1)
 
-    def _adapt_columns(self):
-        """右栏太窄时隐藏「频率」列（仍可通过更多 → 编辑修改），保证任务名可读。"""
-        if not hasattr(self, "table"):
-            return
-        narrow = self.table.viewport().width() < 430
-        self.table.setColumnHidden(1, narrow)
+        self._load_accounts()
+        if task:
+            self._populate(task)
+        else:
+            self._refresh_ad_status()
 
-    # ================= 左：表单 =================
-    def _build_form(self) -> QWidget:
-        left = QWidget()
-        lay = QVBoxLayout(left)
-        lay.setContentsMargins(24, 20, 10, 20)
-        lay.setSpacing(12)
+    def _build_form_view(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(24, 20, 24, 18)
+        lay.setSpacing(14)
 
-        self.form_header = PageHeader("新建同步任务", "填好后加入计划，后台会按频率自动增量转存")
-        lay.addWidget(self.form_header)
+        head = PageHeader(
+            "编辑同步任务" if self.editing_id else "新建同步任务",
+            "填好后加入计划，后台会按频率自动增量转存",
+        )
+        lay.addWidget(head)
 
         body = QWidget()
         bl = QVBoxLayout(body)
-        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setContentsMargins(0, 0, 4, 8)
         bl.setSpacing(12)
 
         form = card()
@@ -123,11 +142,20 @@ class AutoSyncPage(QWidget):
         fl.setSpacing(14)
 
         self.seg = SegmentBar([("share", "分享链接"), ("group", "群文件夹")], "share")
-        self.seg.changed.connect(self.set_tab)
+        self.seg.changed.connect(self._set_tab)
         fl.addWidget(self.seg)
 
+        # 账号 + 频率并排两列，大幅节省纵向高度
+        row1 = QHBoxLayout()
+        row1.setSpacing(12)
         self.account = ComboBox()
-        fl.addWidget(field_group("转存到哪个账号", self.account))
+        row1.addWidget(field_group("转存到哪个账号", self.account), 3)
+        self.interval = ComboBox()
+        for key in INTERVAL_CHOICES:
+            self.interval.addItem(interval_label(key), key)
+        self.interval.setCurrentIndex(self.interval.findData(DEFAULT_INTERVAL))
+        row1.addWidget(field_group("同步频率", self.interval), 2)
+        fl.addLayout(row1)
 
         self.input_stack = QStackedWidget()
         self.input_stack.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
@@ -138,91 +166,133 @@ class AutoSyncPage(QWidget):
         self.target = QLineEdit(DEFAULT_TARGET)
         self.target.setPlaceholderText("/来自好友的分享")
         pick = square_button("folder", "浏览网盘选择文件夹")
-        pick.clicked.connect(self.pick_folder)
-        self.target_group = field_group("保存位置", input_with_button(self.target, pick),
-                                        self.TARGET_HINT_GROUP)
-        self.target_group.hint_label.setVisible(False)   # 分享链接模式不需要这句，省出一屏空间
+        pick.clicked.connect(self._pick_folder)
+        self.target_group = field_group(
+            "保存位置", input_with_button(self.target, pick), self.TARGET_HINT_GROUP
+        )
+        self.target_group.hint_label.setVisible(False)
         fl.addWidget(self.target_group)
 
-        self.interval = ComboBox()
-        for key in INTERVAL_CHOICES:
-            self.interval.addItem(interval_label(key), key)
-        self.interval.setCurrentIndex(self.interval.findData(DEFAULT_INTERVAL))
-        fl.addWidget(field_group("同步频率", self.interval,
-                                 "频率越高越容易触发网盘风控，建议 30 分钟以上"))
+        self.note = QLineEdit()
+        self.note.setPlaceholderText("便于识别，如：2026前端全栈课程更新")
+        fl.addWidget(field_group("任务备注（可选）", self.note))
 
+        opts = card("CardFlat")
+        ol = QVBoxLayout(opts)
+        ol.setContentsMargins(14, 12, 14, 12)
+        ol.setSpacing(8)
         self.rename_on = QCheckBox("同步后按「批量重命名」里的规则自动改名")
-        fl.addWidget(self.rename_on)
+        ol.addWidget(self.rename_on)
         self.ad_skip = QCheckBox("自动处理广告文件")
         self.ad_skip.setChecked(True)
-        fl.addWidget(self.ad_skip)
-        # 直接显示「现在到底按什么生效」：以前关键词在另一页、存没存上看不出来，结果一直用默认词表
+        ol.addWidget(self.ad_skip)
         ad_row = QHBoxLayout()
         ad_row.setContentsMargins(24, 0, 0, 0)
         self.ad_status = hint("")
         ad_row.addWidget(self.ad_status, 1)
         ad_link = button("设置广告词", "Link")
-        ad_link.clicked.connect(self.open_ad_settings.emit)
+        ad_link.clicked.connect(self._jump_ad_settings)
         ad_row.addWidget(ad_link, 0, Qt.AlignTop)
-        fl.addLayout(ad_row)
-        self._refresh_ad_status()
+        ol.addLayout(ad_row)
+        fl.addWidget(opts)
 
-        self.note = QLineEdit()
-        self.note.setPlaceholderText("便于识别，如：BL 讲义更新")
-        fl.addWidget(field_group("任务备注（可选）", self.note))
         bl.addWidget(form)
         bl.addStretch()
         lay.addWidget(scroll_wrap(body), 1)
 
+        lay.addWidget(hline())
         btn_row = QHBoxLayout()
-        btn_row.setSpacing(8)
-        self.cancel_edit_btn = button("取消编辑", "Ghost")
-        self.cancel_edit_btn.clicked.connect(self.reset_form)
-        self.cancel_edit_btn.hide()
-        btn_row.addWidget(self.cancel_edit_btn)
-        btn_row.addStretch()
-        self.save_btn = button("加入同步计划", "PrimaryLarge", "plus")
-        self.save_btn.clicked.connect(self.on_save)
-        btn_row.addWidget(self.save_btn)
+        btn_row.setSpacing(10)
+        btn_row.addWidget(hint("频率过高易触发频控，建议 30 分钟以上"), 1)
+        cancel_btn = button("取消", "Ghost")
+        cancel_btn.clicked.connect(self.reject)
+        btn_row.addWidget(cancel_btn)
+        save_btn = button(
+            "保存修改" if self.editing_id else "加入同步计划",
+            "Primary",
+            "check" if self.editing_id else "plus",
+        )
+        save_btn.clicked.connect(self._on_save)
+        btn_row.addWidget(save_btn)
         lay.addLayout(btn_row)
-        return left
+        return page
 
     def _build_share_input(self) -> QWidget:
         w = QWidget()
-        lay = QVBoxLayout(w)
+        lay = QHBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(14)
+        lay.setSpacing(12)
         self.link = QLineEdit()
         self.link.setPlaceholderText("https://pan.baidu.com/s/xxxx?pwd=xxxx")
-        lay.addWidget(field_group("分享链接", self.link))
+        lay.addWidget(field_group("分享链接", self.link), 3)
         self.pwd = QLineEdit()
-        self.pwd.setPlaceholderText("链接里已带 ?pwd= 可留空")
+        self.pwd.setPlaceholderText("带 ?pwd= 可留空")
         self.pwd.setMaxLength(8)
-        lay.addWidget(field_group("提取码（可选）", self.pwd))
+        lay.addWidget(field_group("提取码（可选）", self.pwd), 1)
         return w
 
     def _build_group_input(self) -> QWidget:
         w = QWidget()
         lay = QVBoxLayout(w)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(14)
+        lay.setSpacing(6)
         self.group_display = QLineEdit()
         self.group_display.setReadOnly(True)
         self.group_display.setPlaceholderText("点右侧按钮选择群，再进入要同步的文件夹")
-        self.group_pick_btn = square_button("users", "选择百度群和文件夹", theme.PRIMARY)
-        self.group_pick_btn.clicked.connect(self.open_group_picker)
-        lay.addWidget(field_group("群 / 群文件夹", input_with_button(self.group_display, self.group_pick_btn),
-                                 "选整群 = 同步群里所有新文件；选具体文件夹 = 只保留该文件夹内容（含深层新增）"))
+        btn = square_button("users", "选择百度群和文件夹", theme.PRIMARY)
+        btn.clicked.connect(self._open_group_picker)
+        lay.addWidget(field_group(
+            "群 / 群文件夹",
+            input_with_button(self.group_display, btn),
+            "选整群 = 同步群里所有新文件；选具体文件夹 = 只保留该文件夹内容（含深层新增）",
+        ))
         return w
 
-    TARGET_HINT_GROUP = "群文件夹会落到「保存位置/文件夹名」，多次同步就地更新，不再生成副本"
+    def _build_folder_view(self) -> QWidget:
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(24, 20, 24, 18)
+        lay.setSpacing(12)
+        head = PageHeader("选择保存位置", "双击进入文件夹，选好后点「使用此文件夹」")
+        back = button("返回表单", "Ghost")
+        back.clicked.connect(lambda: self.stack.setCurrentIndex(0))
+        head.add_action(back)
+        lay.addWidget(head)
+        c = card()
+        cl = QVBoxLayout(c)
+        cl.setContentsMargins(14, 12, 14, 12)
+        cl.setSpacing(10)
+        self.browser = NetdiskBrowser()
+        cl.addWidget(self.browser, 1)
+        row = QHBoxLayout()
+        row.addStretch()
+        use = button("使用此文件夹", "Primary", "check")
+        use.clicked.connect(self._use_folder)
+        row.addWidget(use)
+        cl.addLayout(row)
+        lay.addWidget(c, 1)
+        return page
 
-    def set_tab(self, mode: str):
+    def _load_accounts(self):
+        self.account.clear()
+        for acc in db.list_accounts():
+            self.account.addItem(account_display_name(acc), acc["id"])
+
+    def _refresh_ad_status(self):
+        text, custom = _ad_status_summary()
+        self.ad_status.setText(text)
+        self.ad_status.setStyleSheet("" if custom else f"color:{theme.WARNING};")
+
+    def _jump_ad_settings(self):
+        self.reject()
+        self.open_ad_settings.emit()
+
+    def _set_tab(self, mode: str):
         self.mode = mode
         self.input_stack.setCurrentIndex(0 if mode == "share" else 1)
         self.target_group.hint_label.setVisible(mode != "share")
 
-    def open_group_picker(self):
+    def _open_group_picker(self):
         acc_id = self.account.currentData()
         if acc_id is None:
             QMessageBox.warning(self, "提示", "请先在「设置」添加并选择百度账号")
@@ -239,124 +309,60 @@ class AutoSyncPage(QWidget):
         self.group_ref = ref
         self.group_display.setText(ref.get("display", ref.get("gname", "")))
 
-    # ================= 右：任务列表 / 目录选择 =================
-    def _build_right(self) -> QWidget:
-        self.right_stack = QStackedWidget()
-        self.right_stack.addWidget(self._build_task_page())
-        self.right_stack.addWidget(self._build_folder_page())
-        self.right_stack.setCurrentIndex(0)
-        return self.right_stack
-
-    def _build_task_page(self) -> QWidget:
-        page = QWidget()
-        rl = QVBoxLayout(page)
-        rl.setContentsMargins(10, 20, 24, 20)
-        rl.setSpacing(12)
-
-        self.header = PageHeader("同步任务", "暂无任务")
-        scan = button("立即扫描到期任务", "Ghost", "zap")
-        scan.setToolTip("让后台调度器马上检查一遍哪些任务到期")
-        scan.clicked.connect(self.wake_scheduler)
-        self.header.add_action(scan)
-        rl.addWidget(self.header)
-
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["任务（账号 · 保存位置）", "频率", "状态", "操作"])
-        setup_table(self.table, row_height=54)
-        hh = self.table.horizontalHeader()
-        hh.setSectionResizeMode(0, QHeaderView.Stretch)
-        hh.setSectionResizeMode(1, QHeaderView.Fixed)
-        hh.setSectionResizeMode(2, QHeaderView.Fixed)
-        hh.setSectionResizeMode(3, QHeaderView.Fixed)
-        self.table.setColumnWidth(1, 124)
-        self.table.setColumnWidth(2, 150)
-        self.table.setColumnWidth(3, 118)
-        rl.addWidget(table_frame(self.table), 1)
-
-        rl.addWidget(InfoBox(
-            "「立即同步」只转新增；「重新同步」会清掉该任务的去重记录再全量拉取（适合你删过目标文件想拉回来）。"
-            "任务连续失败会自动延长等待时间，成功后恢复。"
-        ))
-        return page
-
-    def _build_folder_page(self) -> QWidget:
-        page = QWidget()
-        rl = QVBoxLayout(page)
-        rl.setContentsMargins(10, 20, 24, 20)
-        rl.setSpacing(12)
-        head = PageHeader("选择保存位置", "双击进入文件夹，选好后点「使用此文件夹」")
-        close = icon_button("x", theme.TEXT_2, "返回")
-        close.clicked.connect(lambda: self.right_stack.setCurrentIndex(0))
-        head.add_action(close)
-        rl.addWidget(head)
-        c = card()
-        cl = QVBoxLayout(c)
-        cl.setContentsMargins(14, 12, 14, 12)
-        cl.setSpacing(10)
-        self.browser = NetdiskBrowser()
-        cl.addWidget(self.browser, 1)
-        row = QHBoxLayout()
-        row.addStretch()
-        use = button("使用此文件夹", "Primary", "check")
-        use.clicked.connect(self._use_folder)
-        row.addWidget(use)
-        cl.addLayout(row)
-        rl.addWidget(c, 1)
-        return page
-
-    # ---- 主窗口切到本页 ----
-    def on_shown(self):
-        self.refresh_accounts()
-        self.reload_tasks()
-        self._refresh_ad_status()
-
-    def _refresh_ad_status(self):
-        kws = ad_keywords()
-        custom = db.get_setting("ad_keywords", None) is not None
-        action, text = ad_action(), ad_action_text()
-        if action == "skip":
-            how = "跳过不转存"
-        else:
-            n_rep = len(ad_replacements())
-            fallback = f"整个改成「{text}」" if text else "删掉命中的词"
-            how = (f"改名（{n_rep} 个词有替换内容，其余{fallback}）" if n_rep
-                   else f"改名（{fallback}）")
-        src = f"{len(kws)} 个自定义广告词" if custom else f"默认词表 {len(kws)} 个词（还没设置自己的广告词）"
-        self.ad_status.setText(f"当前：{src}；命中后{how}")
-        self.ad_status.setStyleSheet("" if custom else f"color:{theme.WARNING};")
-
-    def refresh_accounts(self):
-        prev = self.account.currentData()
-        self.account.blockSignals(True)
-        self.account.clear()
-        for acc in db.list_accounts():
-            self.account.addItem(account_display_name(acc), acc["id"])
-        idx = self.account.findData(prev)
-        if idx >= 0:
-            self.account.setCurrentIndex(idx)
-        self.account.blockSignals(False)
-
-    def wake_scheduler(self):
-        if self.scheduler is not None:
-            self.scheduler.wake_now()
-        self.header.set_subtitle("已通知后台调度器扫描到期任务")
-
-    # ---- 保存位置选择 ----
-    def pick_folder(self):
+    def _pick_folder(self):
         acc_id = self.account.currentData()
         if acc_id is None:
             QMessageBox.warning(self, "提示", "请先在「设置」添加并选择账号")
             return
-        self.right_stack.setCurrentIndex(1)
+        self.stack.setCurrentIndex(1)
         self.browser.account_id = acc_id
         self.browser.load(self.target.text().strip() or "/")
 
     def _use_folder(self):
         self.target.setText(self.browser.current_dir())
-        self.right_stack.setCurrentIndex(0)
+        self.stack.setCurrentIndex(0)
 
-    # ---- 保存（新增 / 更新）----
-    def on_save(self):
+    def _populate(self, task: dict):
+        idx = self.account.findData(task["account_id"])
+        if idx >= 0:
+            self.account.setCurrentIndex(idx)
+        self.target.setText(task["target_dir"] or "/")
+        self.note.setText(task["note"] or "")
+        self.rename_on.setChecked(bool(task["rename_on"]))
+        self.ad_skip.setChecked(bool(task.get("ad_skip")))
+        iv = self.interval.findData(task["interval"])
+        if iv < 0:
+            self.interval.addItem(interval_label(task["interval"]), task["interval"])
+            iv = self.interval.count() - 1
+        self.interval.setCurrentIndex(iv)
+        if task.get("kind", "share") == "share":
+            self.seg.set_current("share")
+            self._set_tab("share")
+            self.link.setText(task["link"] or "")
+            self.pwd.setText(task.get("pwd") or "")
+        else:
+            self.seg.set_current("group")
+            self._set_tab("group")
+            ref = {
+                "gid": task.get("entity_id"),
+                "gname": task.get("entity_name"),
+                "display": task.get("entity_name"),
+            }
+            try:
+                fr = json.loads(task.get("link") or "")
+                if isinstance(fr, dict) and fr.get("fs_id"):
+                    ref.update({
+                        "fs_id": fr["fs_id"],
+                        "msg_id": str(fr["msg_id"]),
+                        "from_uk": str(fr.get("from_uk", "")),
+                    })
+            except (ValueError, TypeError):
+                pass
+            self.group_ref = ref
+            self.group_display.setText(task.get("entity_name") or "")
+        self._refresh_ad_status()
+
+    def _on_save(self):
         account_id = self.account.currentData()
         if account_id is None:
             QMessageBox.warning(self, "提示", "请先在「设置」添加并选择账号")
@@ -388,9 +394,11 @@ class AutoSyncPage(QWidget):
             ref = self.group_ref
             folder = ""
             if ref.get("fs_id"):
-                folder = json.dumps(
-                    {"fs_id": ref["fs_id"], "msg_id": ref["msg_id"], "from_uk": ref.get("from_uk", "")}
-                )
+                folder = json.dumps({
+                    "fs_id": ref["fs_id"],
+                    "msg_id": ref["msg_id"],
+                    "from_uk": ref.get("from_uk", ""),
+                })
             data = {
                 **common,
                 "kind": "group",
@@ -400,89 +408,191 @@ class AutoSyncPage(QWidget):
                 "pwd": "",
                 "note": common["note"] or f"群：{ref.get('display') or ref.get('gname')}",
             }
+        self.saved_data = data
+        self.accept()
 
-        if self.editing_id is None:
+
+class AutoSyncPage(QWidget):
+    tasks_changed = Signal()
+    open_ad_settings = Signal()   # 「设置广告词」→ 主窗口切到广告清理页
+
+    def __init__(self):
+        super().__init__()
+        self.scheduler = None  # 主窗口注入，新增任务后可立即唤醒扫描
+        self._workers = []
+        self._filter_state = "all"
+
+        root = page_root(self, margins=(24, 20, 24, 18), spacing=14)
+
+        # ---- 顶栏：标题 + 搜索 + 立即扫描 + 新建任务 ----
+        self.header = PageHeader("自动同步", "暂无任务")
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("搜索任务名、账号或路径…")
+        self.search.setFixedWidth(210)
+        self.search.setClearButtonEnabled(True)
+        self.search.textChanged.connect(self.reload_tasks)
+        self.header.add_action(self.search)
+
+        scan = button("立即扫描到期", "Ghost", "zap")
+        scan.setToolTip("让后台调度器马上检查一遍哪些任务到期")
+        scan.clicked.connect(self.wake_scheduler)
+        self.header.add_action(scan)
+
+        add_btn = button("新建同步任务", "Primary", "plus")
+        add_btn.clicked.connect(lambda: self.open_task_dialog(None))
+        self.header.add_action(add_btn)
+        root.addWidget(self.header)
+
+        # ---- 状态筛选芯片 + 广告词生效状态 ----
+        bar = QHBoxLayout()
+        bar.setSpacing(8)
+        self._chip_group = QButtonGroup(self)
+        self._chip_group.setExclusive(True)
+        self._chips: dict[str, QPushButton] = {}
+        for key, text in [("all", "全部"), ("active", "正常"), ("error", "有异常"), ("paused", "已暂停")]:
+            c = QPushButton(text)
+            c.setObjectName("Chip")
+            c.setCheckable(True)
+            c.setCursor(Qt.PointingHandCursor)
+            c.clicked.connect(lambda _=False, k=key: self._set_filter(k))
+            self._chip_group.addButton(c)
+            self._chips[key] = c
+            bar.addWidget(c)
+        self._chips["all"].setChecked(True)
+
+        self.ad_status = ElidedLabel("", "Hint")
+        self.ad_status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        bar.addWidget(self.ad_status, 1)
+        ad_link = button("设置广告词", "Link")
+        ad_link.clicked.connect(self.open_ad_settings.emit)
+        bar.addWidget(ad_link)
+        root.addLayout(bar)
+
+        # ---- 全宽任务表 / 空态 ----
+        self.list_stack = QStackedWidget()
+        self.empty = EmptyState("sync", "还没有同步任务", "点右上角「新建同步任务」，支持分享链接和群文件夹定时增量同步")
+        self.list_stack.addWidget(self.empty)
+
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["任务（账号 · 保存位置）", "同步频率", "运行状态", "操作"])
+        setup_table(self.table, row_height=58)
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.Fixed)
+        hh.setSectionResizeMode(2, QHeaderView.Fixed)
+        hh.setSectionResizeMode(3, QHeaderView.Fixed)
+        self.table.setColumnWidth(1, 144)
+        self.table.setColumnWidth(2, 146)
+        self.table.setColumnWidth(3, 124)
+        self.list_stack.addWidget(table_frame(self.table))
+        root.addWidget(self.list_stack, 1)
+
+        root.addWidget(InfoBox(
+            "「立即同步」只转新增；「重新同步」会清掉该任务的去重记录再全量拉取。"
+            "任务连续失败会自动延长等待时间，成功后恢复。"
+        ))
+
+        self._refresh_ad_status()
+        self.reload_tasks()
+
+    def _set_filter(self, state: str):
+        self._filter_state = state
+        self.reload_tasks()
+
+    def on_shown(self):
+        self._refresh_ad_status()
+        self.reload_tasks()
+
+    def refresh_accounts(self):
+        self.reload_tasks()
+
+    def _refresh_ad_status(self):
+        text, custom = _ad_status_summary()
+        self.ad_status.setText(text)
+        self.ad_status.setStyleSheet("" if custom else f"color:{theme.WARNING};")
+
+    def wake_scheduler(self):
+        if self.scheduler is not None:
+            self.scheduler.wake_now()
+        self.header.set_subtitle("已通知后台调度器立即扫描到期任务")
+
+    # ---- 新建 / 编辑弹窗 ----
+    def open_task_dialog(self, task: dict | None):
+        dlg = TaskFormDialog(self, task=task)
+        dlg.open_ad_settings.connect(self.open_ad_settings.emit)
+        if dlg.exec() != QDialog.Accepted or not dlg.saved_data:
+            return
+        data = dlg.saved_data
+        if task is None:
             db.add_task(data)
             tip = "任务已加入自动同步计划，后台稍后会自动执行第一次同步。"
         else:
-            db.update_task(self.editing_id, data)
+            db.update_task(task["id"], data)
             tip = "任务已更新。"
-        db.add_log("info", f"{'更新' if self.editing_id else '新增'}同步任务：{data.get('note') or data.get('link')}")
-        self.reset_form()
+        db.add_log("info", f"{'更新' if task else '新增'}同步任务：{data.get('note') or data.get('link')}")
         self.reload_tasks()
         self.tasks_changed.emit()
         if self.scheduler is not None:
             self.scheduler.wake_now()
         QMessageBox.information(self, "已保存", tip)
 
-    def reset_form(self):
-        self.editing_id = None
-        self.form_header.title.setText("新建同步任务")
-        self.save_btn.setText("加入同步计划")
-        self.save_btn.setIcon(make_icon("plus", "#ffffff", 16))
-        self.cancel_edit_btn.hide()
-        self.link.clear()
-        self.pwd.clear()
-        self.note.clear()
-        self.group_ref = None
-        self.group_display.clear()
-        self.target.setText(DEFAULT_TARGET)
-        self.rename_on.setChecked(False)
-        self.ad_skip.setChecked(True)
-        self.interval.setCurrentIndex(self.interval.findData(DEFAULT_INTERVAL))
-
-    def load_for_edit(self, task: dict):
-        self.editing_id = task["id"]
-        self.form_header.title.setText("编辑同步任务")
-        self.save_btn.setText("保存修改")
-        self.save_btn.setIcon(make_icon("check", "#ffffff", 16))
-        self.cancel_edit_btn.show()
-        idx = self.account.findData(task["account_id"])
-        if idx >= 0:
-            self.account.setCurrentIndex(idx)
-        self.target.setText(task["target_dir"] or "/")
-        self.note.setText(task["note"] or "")
-        self.rename_on.setChecked(bool(task["rename_on"]))
-        self.ad_skip.setChecked(bool(task.get("ad_skip")))
-        iv = self.interval.findData(task["interval"])
-        if iv < 0:  # 旧任务的 1m 等不在可选列表里：临时加进去以便显示
-            self.interval.addItem(interval_label(task["interval"]), task["interval"])
-            iv = self.interval.count() - 1
-        self.interval.setCurrentIndex(iv)
-        if task.get("kind", "share") == "share":
-            self.seg.set_current("share")
-            self.set_tab("share")
-            self.link.setText(task["link"] or "")
-            self.pwd.setText(task.get("pwd") or "")
-        else:
-            self.seg.set_current("group")
-            self.set_tab("group")
-            ref = {"gid": task.get("entity_id"), "gname": task.get("entity_name"),
-                   "display": task.get("entity_name")}
-            try:
-                fr = json.loads(task.get("link") or "")
-                if isinstance(fr, dict) and fr.get("fs_id"):
-                    ref.update({"fs_id": fr["fs_id"], "msg_id": str(fr["msg_id"]),
-                                "from_uk": str(fr.get("from_uk", ""))})
-            except (ValueError, TypeError):
-                pass
-            self.group_ref = ref
-            self.group_display.setText(task.get("entity_name") or "")
-
     # ---- 任务列表 ----
     def reload_tasks(self):
-        tasks = db.list_tasks()
+        all_tasks = db.list_tasks()
         running = running_task_ids()
+
+        c_all = len(all_tasks)
+        c_active = sum(1 for t in all_tasks if t["enabled"] and not int(t.get("fail_count") or 0))
+        c_err = sum(1 for t in all_tasks if t["enabled"] and int(t.get("fail_count") or 0) > 0)
+        c_paused = sum(1 for t in all_tasks if not t["enabled"])
+        self._chips["all"].setText(f"全部 ({c_all})")
+        self._chips["active"].setText(f"正常 ({c_active})")
+        self._chips["error"].setText(f"有异常 ({c_err})")
+        self._chips["paused"].setText(f"已暂停 ({c_paused})")
+
+        q = self.search.text().strip().lower()
+        tasks = []
+        for t in all_tasks:
+            fails = int(t.get("fail_count") or 0)
+            if self._filter_state == "active" and (not t["enabled"] or fails):
+                continue
+            if self._filter_state == "error" and (not t["enabled"] or not fails):
+                continue
+            if self._filter_state == "paused" and t["enabled"]:
+                continue
+            if q:
+                hay = " ".join([
+                    str(t.get("note") or ""),
+                    str(t.get("entity_name") or ""),
+                    str(t.get("link") or ""),
+                    str(t.get("account_name") or ""),
+                    str(t.get("target_dir") or ""),
+                ]).lower()
+                if q not in hay:
+                    continue
+            tasks.append(t)
+
+        enabled_total = sum(1 for t in all_tasks if t["enabled"])
+        self.header.set_subtitle(
+            f"启用 {enabled_total} / 共 {c_all} 个任务" if c_all else "暂无任务，点右上角新建"
+        )
+
+        if not tasks:
+            self.empty.desc.setText(
+                "当前筛选条件下没有匹配的任务" if c_all
+                else "点右上角「新建同步任务」，支持分享链接和群文件夹定时增量同步"
+            )
+            self.list_stack.setCurrentIndex(0)
+            return
+
+        self.list_stack.setCurrentIndex(1)
         self.table.setRowCount(0)
         self.table.setRowCount(len(tasks))
-        enabled = 0
         for r, t in enumerate(tasks):
-            if t["enabled"]:
-                enabled += 1
             kind = t.get("kind", "share")
             name = t["note"] or t.get("entity_name") or t["link"] or "-"
-            kind_text = {"share": "分享", "friend": "好友", "group": "群"}.get(kind, kind)
-            sub = f"{kind_text} · {t.get('account_name') or '账号已删除'} · {t['target_dir'] or '/'}"
+            kind_text = {"share": "分享", "friend": "好友", "group": "群文件"}.get(kind, kind)
+            sub = f"{kind_text} · {t.get('account_name') or '账号已删除'} · 保存至 {t['target_dir'] or '/'}"
             self.table.setCellWidget(r, 0, two_line_cell(
                 name, sub, "link" if kind == "share" else "users",
                 theme.PRIMARY if kind == "share" else "#7C3AED",
@@ -490,7 +600,7 @@ class AutoSyncPage(QWidget):
 
             freq = ComboBox()
             freq.setObjectName("Compact")
-            freq.setFixedWidth(108)
+            freq.setFixedWidth(116)
             freq.setCursor(Qt.PointingHandCursor)
             keys = list(INTERVAL_CHOICES)
             if t["interval"] in INTERVAL_SECONDS and t["interval"] not in keys:
@@ -505,7 +615,8 @@ class AutoSyncPage(QWidget):
             )
             cell = QWidget()
             cl = QHBoxLayout(cell)
-            cl.setContentsMargins(4, 0, 4, 0)
+            cl.setContentsMargins(6, 0, 6, 0)
+            cl.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
             cl.addWidget(freq)
             self.table.setCellWidget(r, 1, cell)
 
@@ -545,11 +656,6 @@ class AutoSyncPage(QWidget):
             more_b.clicked.connect(lambda _=False, tt=dict(t), b=more_b: self._show_more_menu(tt, b))
             self.table.setCellWidget(r, 3, actions_cell([run_b, toggle_b, more_b]))
 
-        total = len(tasks)
-        self.header.set_subtitle(
-            f"启用 {enabled} / 共 {total} 个任务" if total else "暂无任务，在左侧新建"
-        )
-
     def _show_more_menu(self, task: dict, anchor: QWidget):
         menu = QMenu(self)
         a_edit = menu.addAction(make_icon("edit", theme.TEXT_2, 16), "编辑任务")
@@ -558,7 +664,7 @@ class AutoSyncPage(QWidget):
         a_del = menu.addAction(make_icon("trash", theme.DANGER, 16), "删除任务")
         chosen = menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
         if chosen is a_edit:
-            self.load_for_edit(task)
+            self.open_task_dialog(task)
         elif chosen is a_resync:
             self.resync_now(task)
         elif chosen is a_del:
@@ -578,8 +684,6 @@ class AutoSyncPage(QWidget):
     def on_delete(self, task_id: int):
         if QMessageBox.question(self, "删除任务", "确定删除该任务？已同步的文件不会被删除。") == QMessageBox.Yes:
             db.delete_task(task_id)
-            if self.editing_id == task_id:
-                self.reset_form()
             self.reload_tasks()
             self.tasks_changed.emit()
 
@@ -604,21 +708,16 @@ class AutoSyncPage(QWidget):
         if is_task_running(task.get("id")):
             QMessageBox.information(self, "正在运行", "该任务正在同步中，请稍候。")
             return
-        # ★这里不能自己去标记「运行中」：标记由 run_task 在工作线程里原子地打、finally 里清。
-        #   以前这里先 set_task_running(True)，run_task 一看「已经在跑」就直接返回、也不会清标记，
-        #   结果任务永远显示「运行中」，调度器也因此再也不跑它（直到重启程序）。
         worker = TransferWorker(task)
         worker.finished_task.connect(self._on_transfer_done)
         worker.finished.connect(lambda w=worker: self._workers.remove(w) if w in self._workers else None)
         self._workers.append(worker)
         worker.start()
-        # 等工作线程打上运行标记后再刷新，列表才会显示「运行中」
         QTimer.singleShot(300, self.reload_tasks)
         self.header.set_subtitle("同步已在后台执行，完成后会弹窗提示，进度见「运行记录」")
 
     def _on_transfer_done(self, result: dict):
         if result.get("busy"):
-            # 恰好调度器在跑同一个任务：不算错误，不弹框，等那一次跑完自然刷新
             self.reload_tasks()
             return
         msg = f"新增 {result['transferred']}，跳过 {result['skipped']}，改名 {result['renamed']}"
