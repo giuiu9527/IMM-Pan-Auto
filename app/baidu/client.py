@@ -285,12 +285,15 @@ class BaiduPanClient:
         for i in range(0, len(matches), 100):
             batch = matches[i : i + 100]
             result = self.delete_files([p for p, _ in batch])
+            if result.get("errno") not in (0, None):
+                continue
             if result.get("taskid"):
-                self.wait_task(result["taskid"])
-            if result.get("errno") in (0, None):
-                deleted += len(batch)
-                if removed is not None:
-                    removed.extend(n for _, n in batch)
+                st = self.wait_task(result["taskid"])
+                if st.get("status") != "success":
+                    continue
+            deleted += len(batch)
+            if removed is not None:
+                removed.extend(n for _, n in batch)
         return deleted
 
     def rename_and_wait(self, path: str, newname: str) -> bool:
@@ -359,24 +362,24 @@ class BaiduPanClient:
         return last or {"status": "timeout"}
 
     def _move_wait(self, paths: list[str], dest: str) -> None:
-        """移动并等待完成；异步任务轮询到结束。失败上抛。"""
+        """移动并等待完成；异步任务轮询到结束。失败或超时上抛。"""
         r = self.move_files(paths, dest)
         if r.get("errno") not in (0, None):
             raise RuntimeError(_share_err(r.get("errno"), "移动文件失败"))
         if r.get("taskid"):
             st = self.wait_task(r["taskid"])
-            if st.get("status") == "failed":
-                raise RuntimeError(f"移动文件任务失败：{st}")
+            if st.get("status") != "success":
+                raise RuntimeError(f"移动文件任务未完成：{st}")
 
     def delete_and_wait(self, paths: list[str]) -> None:
-        """删除并等待异步任务完成；失败上抛。"""
+        """删除并等待异步任务完成；失败或超时上抛。"""
         r = self.delete_files(paths)
         if r.get("errno") not in (0, None):
             raise RuntimeError(_share_err(r.get("errno"), "删除失败"))
         if r.get("taskid"):
             st = self.wait_task(r["taskid"])
-            if st.get("status") == "failed":
-                raise RuntimeError(f"删除任务失败：{st}")
+            if st.get("status") != "success":
+                raise RuntimeError(f"删除任务未完成：{st}")
 
     def merge_move_into(self, src_dir: str, dst_dir: str) -> int:
         """把 src_dir 里的所有内容并入 dst_dir（递归处理同名文件夹冲突）。
@@ -898,15 +901,15 @@ class BaiduPanClient:
                 "ok_fs_ids": ok_ids}
 
     def rename_in_dir(self, target_ref: str, old_name: str, new_name: str) -> None:
-        """转存后按文件名改名（target_ref 为目录路径）；失败上抛。"""
+        """转存后按文件名改名（target_ref 为目录路径）；失败或超时上抛。"""
         d = self.rename(_join_path(target_ref, old_name), new_name)
         errno = d.get("errno")
         if errno not in (0, None):
             raise RuntimeError(_share_err(errno, "改名失败"))
         if d.get("taskid"):
             st = self.wait_task(d["taskid"])
-            if st.get("status") == "failed":
-                raise RuntimeError(f"改名任务失败：{st}")
+            if st.get("status") != "success":
+                raise RuntimeError(f"改名任务未完成：{st}")
 
     def rename_item(self, item: dict, newname: str) -> dict:
         """按列目录项改名（批量重命名页用）。"""
@@ -918,7 +921,13 @@ class BaiduPanClient:
         except Exception as e:  # noqa: BLE001
             return {"error": str(e)}
         errno = res.get("errno")
-        return {"error": None if errno in (0, None) else _share_err(errno, "改名失败")}
+        if errno not in (0, None):
+            return {"error": _share_err(errno, "改名失败")}
+        if res.get("taskid"):
+            st = self.wait_task(res["taskid"])
+            if st.get("status") != "success":
+                return {"error": f"改名任务未完成：{st}"}
+        return {"error": None}
 
 
 def _join_path(target_dir: str, name: str) -> str:

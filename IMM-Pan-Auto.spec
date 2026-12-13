@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller 构建：主程序 Pan-Auto.exe + 独立更新器 update.exe，共用一个 _internal。
+"""PyInstaller 构建：主程序 IMM-Pan-Auto.exe + 独立更新器 update.exe，共用一个 _internal。
 
-版本号唯一来源：仓库根目录 VERSION（3.0.0）。这里把它写进两个 exe 的 VERSIONINFO，
+版本号唯一来源：仓库根目录 VERSION（3.0.10）。这里把它写进两个 exe 的 VERSIONINFO，
 并随 datas 打进 _internal/VERSION，更新器 / 打包脚本 / update.json 读的都是同一个值。
 """
 import os
@@ -27,11 +27,11 @@ def _version_info(exe_name: str, description: str) -> str:
         "                    OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),\n"
         "  kids=[\n"
         "    StringFileInfo([StringTable('040904B0', [\n"
-        "      StringStruct('CompanyName', 'Pan-Auto'),\n"
+        "      StringStruct('CompanyName', 'IMM-Pan-Auto'),\n"
         f"      StringStruct('FileDescription', '{description}'),\n"
         f"      StringStruct('FileVersion', '{VERSION}'),\n"
         f"      StringStruct('ProductVersion', '{VERSION}'),\n"
-        "      StringStruct('ProductName', 'Pan-Auto'),\n"
+        "      StringStruct('ProductName', 'IMM-Pan-Auto'),\n"
         f"      StringStruct('OriginalFilename', '{exe_name}.exe'),\n"
         f"      StringStruct('InternalName', '{exe_name}')])]),\n"
         "    VarFileInfo([VarStruct('Translation', [1033, 1200])])\n"
@@ -80,7 +80,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name="Pan-Auto",
+    name="IMM-Pan-Auto",
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -92,7 +92,7 @@ exe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon="app/ui/assets/app.ico",
-    version=_version_info("Pan-Auto", "Pan-Auto 网盘自动转存"),
+    version=_version_info("IMM-Pan-Auto", "IMM-Pan-Auto 网盘自动转存"),
 )
 
 # 独立更新器：只依赖 PySide6 + 标准库，和主程序共用 _internal
@@ -127,7 +127,7 @@ uexe = EXE(
     codesign_identity=None,
     entitlements_file=None,
     icon="app/ui/assets/app.ico",
-    version=_version_info("update", "Pan-Auto 更新器"),
+    version=_version_info("update", "IMM-Pan-Auto 更新器"),
 )
 
 coll = COLLECT(
@@ -140,5 +140,5 @@ coll = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name="Pan-Auto",
+    name="IMM-Pan-Auto",
 )

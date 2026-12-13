@@ -1,4 +1,4 @@
-"""生成 Pan-Auto 应用图标（cloud + sync 箭头）。"""
+"""生成 IMM-Pan-Auto 应用图标（cloud + sync 箭头）。"""
 import struct
 import io
 import math

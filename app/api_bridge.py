@@ -1,6 +1,6 @@
 """One-shot JSON bridge for the native IMM 投屏 UI (see main.py `--api`).
 
-Every function here is a thin wrapper around an already-existing Pan-Auto
+Every function here is a thin wrapper around an already-existing IMM-Pan-Auto
 function -- it only marshals plain-JSON-safe arguments in and results out.
 None of Baidu's protocol, the scheduler, or the transfer pipeline is
 reimplemented here; this module exists purely so a separate C++ process can

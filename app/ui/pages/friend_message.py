@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QAbstractItemView,
 )
-from PySide6.QtCore import Qt, QThread, Signal, QSize
+from PySide6.QtCore import Qt, QThread, Signal, QSize, QTimer
 from PySide6.QtGui import QColor
 
 from app import db
@@ -176,11 +176,14 @@ class FriendMessagePage(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.scheduler = None
         self.mode = "friend"
         self.entity_id = None
         self.entity_name = ""
         self._entities: list[dict] = []
         self._workers = []
+        self._entities_seq = 0
+        self._messages_seq = 0
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -399,13 +402,17 @@ class FriendMessagePage(QWidget):
         acc_id = self.account.currentData()
         self.entity_list.clear()
         self._entities = []
+        self._entities_seq += 1
+        seq = self._entities_seq
         if acc_id is None:
             self.entity_status.setText("请先在「设置」登录百度账号")
             return
         self.entity_status.setText("加载中…")
         w = EntitiesWorker(acc_id, self.mode)
-        w.done.connect(self._on_entities)
-        w.error.connect(lambda m: self.entity_status.setText(f"加载失败：{m}"))
+        w.done.connect(lambda items, s=seq: s == self._entities_seq and self._on_entities(items))
+        w.error.connect(
+            lambda m, s=seq: s == self._entities_seq and self.entity_status.setText(f"加载失败：{m}")
+        )
         w.finished.connect(lambda x=w: self._drop_worker(x))
         self._workers.append(w)
         w.start()
@@ -460,12 +467,17 @@ class FriendMessagePage(QWidget):
             return
         noun = "好友" if self.mode == "friend" else "群"
         name = self.entity_name or self.entity_id
+        target = (self.target.text().strip() or "/").replace("\\", "/")
+        if not target.startswith("/"):
+            target = "/" + target
+        if len(target) > 1:
+            target = target.rstrip("/")
         data = {
             "account_id": acc_id,
             "kind": self.mode,
             "entity_id": str(self.entity_id),
             "entity_name": name,
-            "target_dir": self.target.text().strip() or "/",
+            "target_dir": target,
             "interval": self.interval.currentData(),
             "rename_on": 1 if self.rename_on.isChecked() else 0,
             "ad_skip": 1 if self.ad_skip.isChecked() else 0,
@@ -476,6 +488,8 @@ class FriendMessagePage(QWidget):
         db.add_log("info", f"新增{noun}同步任务：{name}")
         self.reload_sync_tasks()
         self.tasks_changed.emit()
+        if self.scheduler is not None:
+            self.scheduler.wake_now()
         QMessageBox.information(
             self, "已加入定时同步",
             f"已把「{name}」加入定时同步（{self.interval.currentText()}）。\n"
@@ -534,7 +548,7 @@ class FriendMessagePage(QWidget):
         w.finished.connect(lambda x=w: self._drop_worker(x))
         self._workers.append(w)
         w.start()
-        self.reload_sync_tasks()
+        QTimer.singleShot(300, self.reload_sync_tasks)
 
     def _on_sync_done(self, result: dict):
         if result.get("busy"):
@@ -565,12 +579,16 @@ class FriendMessagePage(QWidget):
         if self.entity_id is None:
             return
         acc_id = self.account.currentData()
+        self._messages_seq += 1
+        seq = self._messages_seq
         self.tree.clear()
         self.header.set_subtitle(f"{self.entity_name} · 加载中…")
         self.msg_status.setText("")
         w = MessagesWorker(acc_id, self.mode, self.entity_id)
-        w.done.connect(self._on_messages)
-        w.error.connect(lambda m: self.header.set_subtitle(f"加载失败：{m}"))
+        w.done.connect(lambda msgs, s=seq: s == self._messages_seq and self._on_messages(msgs))
+        w.error.connect(
+            lambda m, s=seq: s == self._messages_seq and self.header.set_subtitle(f"加载失败：{m}")
+        )
         w.finished.connect(lambda x=w: self._drop_worker(x))
         self._workers.append(w)
         w.start()

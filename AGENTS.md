@@ -1,4 +1,4 @@
-# Pan-Auto 项目说明（给 AI 接手用）
+# IMM-Pan-Auto 项目说明（给 AI 接手用）
 
 网盘自动转存/同步桌面工具（PySide6 + Python，Windows）。支持**百度网盘**（主）和**夸克网盘**。
 核心能力：分享链接转存、好友消息/群文件转存、**定时自动增量同步**、批量重命名、广告文件过滤、去重。
@@ -14,7 +14,7 @@
 .\.venv\Scripts\pythonw.exe main.py
 
 # 跳过启动时的更新检查
-$env:PAN_AUTO_DISABLE_UPDATE = "1"
+$env:IMM_PAN_AUTO_DISABLE_UPDATE = "1"
 
 # 语法检查
 .\.venv\Scripts\python.exe -m py_compile app\core\transfer.py ...
@@ -23,8 +23,8 @@ $env:PAN_AUTO_DISABLE_UPDATE = "1"
 - 入口 `main.py`：正常启动 GUI；带 `--baidu-login` 时以**子进程模式**跑 WebView2 登录（见 `app/baidu/webview_login.py`）。已**移除 QtWebEngine**（登录改用系统 Edge WebView2，包体 556MB→127MB）。
 - **离屏冒烟测试 / 截图**：`QT_QPA_PLATFORM=offscreen` + `QT_QPA_FONTDIR=C:\Windows\Fonts`（否则中文全是方块），打桩 `db.list_accounts`/`db.get_active_account`/`app.netdisk.get_client_for_account`/`app.baidu.client.get_client_for_account` 返回假账号和 `None` 客户端、`Scheduler.start = lambda...`，然后逐页 `win.navigate(key)` + `win.grab().save()`，用 Read 工具看 PNG 就能肉眼检查排版（V3.0 重做界面就是这么验的）。结束用 `os._exit(0)`，否则残留线程会让进程挂住。
 - **调真实接口**：venv python 里 `from app.baidu.client import get_client_for_account` + `db.get_active_account()` 拿真实登录态直接打接口。终端打印中文要 `.encode("utf-8","ignore").decode()`（Windows cp936 会报错）。
-- **打包版**：`dist/Pan-Auto/` 是 PyInstaller 构建产物（`Pan-Auto.exe` + `update.exe` 共用 `_internal`），改源码不会反映到它。重新打包用 `.\ci\win\package.ps1`（会先删旧构建、校验 exe 的 VERSIONINFO = `VERSION`，再压成 `dist\Pan-Auto-v<版本>-portable.zip` + `.sha256`）。
-- **更新流程本地调试**：设 `PAN_AUTO_UPDATE_BASE=http://127.0.0.1:8765/` 指向本机 `python -m http.server` 目录（放 `update.json`、zip、`.sha256`），跑 `update.exe` 或 `python updater_main.py` 即可走完整流程不碰服务器。改了 `update_client.build_install_bat` 模板，必须把生成的 `.bat` 用 `cmd /c` 真跑一遍（scratchpad 里 `bat_test.py` 的做法）。
+- **打包版**：`dist/IMM-Pan-Auto/` 是 PyInstaller 构建产物（`IMM-Pan-Auto.exe` + `update.exe` 共用 `_internal`），改源码不会反映到它。重新打包用 `.\ci\win\package.ps1`（会先删旧构建、校验 exe 的 VERSIONINFO = `VERSION`，再压成 `dist\IMM-Pan-Auto-v<版本>-portable.zip` + `.sha256`）。
+- **更新流程本地调试**：设 `IMM_PAN_AUTO_UPDATE_BASE=http://127.0.0.1:8765/` 指向本机 `python -m http.server` 目录（放 `update.json`、zip、`.sha256`），跑 `update.exe` 或 `python updater_main.py` 即可走完整流程不碰服务器。改了 `update_client.build_install_bat` 模板，必须把生成的 `.bat` 用 `cmd /c` 真跑一遍（scratchpad 里 `bat_test.py` 的做法）。
 
 ---
 
@@ -204,10 +204,10 @@ app/ui/
 ## 约定
 
 - 提交信息结尾加 `Co-Authored-By: Codex ...`（按 Codex 默认）。
-- **GitHub 仓库保持 public**（用户明确要求）。仓库：`loadingkuu/Pan-Auto`。
+- **GitHub 仓库保持 public**（用户明确要求）。仓库：`giuiu9527/IMM-Pan-Auto`。
 - 改动后：`py_compile` → 离屏冒烟/截图（打桩网络）→ `pythonw main.py` 实跑 → 需要时用真实账号打接口验证。改动转存/目录逻辑后，**必须**在隔离目录（如 `/_pan_auto_selftest`）用真实账号跑一遍「建中转目录 → copy 文件进去 → purge_ad_items → extract_leaf/merge_move_into → 校验最终目录无副本 → 删除」的自检，别只看日志。
-- **在线更新 / 发版**：123 云盘直链方案（`D:\Test Code\软件包更新方式.md`，**它是唯一标准**），步骤见 `docs/UPDATE.md`。版本号唯一来源 `VERSION`；`app/update_client.py`（协议，写死 `MANIFEST_URL` 指向 `IMM-软件/Pan-Auto/update.json`）+ `updater_main.py`/`app/ui/updater_window.py`（独立 `update.exe`）；`ci/win/package.ps1` 打包、`ci/win/publish.ps1` 薄壳调用通用脚本 `D:\Test Code\123pan-更新工具\publish_123pan.js` 发布、`release.ps1` 一键。网盘目录写死 `IMM-软件/Pan-Auto`（默认保留最近 3 个版本）。旧的 OpenList 与 GitHub Releases 方案均已废弃移除；`≤3.0.8` 的旧客户端需手动安装一次 `≥3.0.9`。
-- **单实例 / 进程间命令**（`app/single_instance.py`，V3.0.1）：GUI 用 QLocalServer（Windows 命名管道 `\\.\pipe\PanAuto-GUI-<用户名>`）做单实例，第二次启动只发 `show` 给已运行实例然后退出；`update.exe` 覆盖文件前先往管道写 `quit` 让主程序正常退出（自己收托盘、停调度器），6 秒等不到才 `taskkill /F`。★挂机机器托盘里「一堆图标」的两个来源：V2.5 以前每次定时任务新建托盘图标（旧 bug）；被强杀的进程留下的幽灵图标。`app/tray_cleanup.py` 用 WM_MOUSEMOVE 扫托盘工具栏清幽灵图标，**只对 Win10 有效**——Win11 的托盘是 XAML（Shell_TrayWnd 下没有 ToolbarWindow32），无公开 API，只能靠鼠标划过。
+- **在线更新 / 发版**：123 云盘直链方案（`D:\Test Code\软件包更新方式.md`，**它是唯一标准**），步骤见 `docs/UPDATE.md`。版本号唯一来源 `VERSION`；`app/update_client.py`（协议，写死 `MANIFEST_URL` 指向 `IMM-软件/IMM-Pan-Auto/update.json`）+ `updater_main.py`/`app/ui/updater_window.py`（独立 `update.exe`）；`ci/win/package.ps1` 打包、`ci/win/publish.ps1` 薄壳调用通用脚本 `D:\Test Code\123pan-更新工具\publish_123pan.js` 发布、`release.ps1` 一键。网盘目录写死 `IMM-软件/IMM-Pan-Auto`（默认保留最近 3 个版本）。旧的 OpenList 与 GitHub Releases 方案均已废弃移除；`≤3.0.9` 的旧客户端（原名 Pan-Auto）需手动安装一次 `≥3.0.10`（首次启动自动迁移旧数据库）。
+- **单实例 / 进程间命令**（`app/single_instance.py`，V3.0.10 升级）：Windows 内核命名互斥锁（`Local\IMM-Pan-Auto-GUI-Mutex-<用户名>`）原子判重 + `QLocalServer` 命名管道（`\\.\pipe\IMM-Pan-Auto-GUI-<用户名>`）通信，彻底杜绝并发双击或前实例忙碌时的多开；第二次启动重试发 `show` 唤起已有窗口后严格退出；`update.exe` 与 `--headless` 同步带内核互斥锁单实例保护；`update.exe` 覆盖文件前先往管道写 `quit`（兼容新旧管道名）让主程序正常退出，6 秒等不到才 `taskkill /F`。★挂机机器托盘里「一堆图标」的两个来源：V2.5 以前每次定时任务新建托盘图标（旧 bug）；被强杀的进程留下的幽灵图标。`app/tray_cleanup.py` 用 WM_MOUSEMOVE 扫托盘工具栏清幽灵图标，**只对 Win10 有效**——Win11 的托盘是 XAML（Shell_TrayWnd 下没有 ToolbarWindow32），无公开 API，只能靠鼠标划过。
 - `main.py` 还带 `--headless`（只跑调度器）和 `--api <cmd>`（`app/api_bridge.py`，给外部原生 UI 的一次性 JSON 桥）两种模式，是用户为另一个项目加的，改 `run_task`/客户端签名时别把它们弄坏。
 - 不要把 Cookie / Token 写进代码或提交。
 

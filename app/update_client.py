@@ -1,7 +1,7 @@
 """在线更新协议（客户端侧，纯逻辑，不含界面）。
 
 方案按 `D:\\Test Code\\软件包更新方式.md`（123 云盘直链版）：
-网盘目录 `IMM-软件/Pan-Auto` 下固定存放 `update.json` + 最新版 zip + 同名 `.sha256`。
+网盘目录 `IMM-软件/IMM-Pan-Auto` 下固定存放 `update.json` + 最新版 zip + 同名 `.sha256`。
 客户端写死 `update.json` 直链 → 读清单按段比版本 → 下载 zip 到 %TEMP% → 校验 SHA-256 →
 按完整路径结束主程序 → 写 .bat → `cmd.exe /c` 启动 → 退出；.bat 解压、xcopy 覆盖、重启主程序。
 
@@ -29,14 +29,16 @@ from app.config import APP_NAME, APP_VERSION_PLAIN
 # ★ 123 云盘清单直链（写死，按 D:\Test Code\软件包更新方式.md 第 2 节）
 MANIFEST_URL = (
     "https://1836258598.cdn.123clouddisk.com/1836258598/"
-    "IMM-%E8%BD%AF%E4%BB%B6/Pan-Auto/update.json"
+    "IMM-%E8%BD%AF%E4%BB%B6/IMM-Pan-Auto/update.json"
 )
 # 开发调试可用环境变量把清单地址指到本地 http.server（发布包里不要设置它）
-_ENV_OVERRIDE = "PAN_AUTO_UPDATE_BASE"
+_ENV_OVERRIDE = "IMM_PAN_AUTO_UPDATE_BASE"
+_LEGACY_ENV_OVERRIDE = "PAN_AUTO_UPDATE_BASE"
 
-MAIN_EXE_NAME = "Pan-Auto.exe"
+MAIN_EXE_NAME = "IMM-Pan-Auto.exe"
+LEGACY_MAIN_EXE_NAME = "Pan-Auto.exe"
 UPDATER_EXE_NAME = "update.exe"
-ARCHIVE_PREFIX = "Pan-Auto-v"
+ARCHIVE_PREFIX = "IMM-Pan-Auto-v"
 ARCHIVE_SUFFIX = "-portable.zip"
 
 REQUEST_TIMEOUT = 15
@@ -47,8 +49,8 @@ class UpdateError(RuntimeError):
 
 
 def manifest_url() -> str:
-    """返回当前生效的清单直链（开发调试可通过 PAN_AUTO_UPDATE_BASE 覆盖）。"""
-    env = os.environ.get(_ENV_OVERRIDE, "").strip()
+    """返回当前生效的清单直链（开发调试可通过 IMM_PAN_AUTO_UPDATE_BASE 覆盖）。"""
+    env = (os.environ.get(_ENV_OVERRIDE) or os.environ.get(_LEGACY_ENV_OVERRIDE) or "").strip()
     if env:
         if env.lower().endswith(".json"):
             return env
@@ -219,7 +221,7 @@ def check() -> dict:
 
 
 def download_dir() -> Path:
-    d = Path(tempfile.gettempdir()) / "Pan-Auto-update"
+    d = Path(tempfile.gettempdir()) / "IMM-Pan-Auto-update"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -230,7 +232,7 @@ def download_archive(
     progress: Optional[Callable[[int, int], None]] = None,
     cancelled: Optional[Callable[[], bool]] = None,
 ) -> Path:
-    """下载 zip 到 %TEMP%\\Pan-Auto-update\\（先写 .part，完成再改名）。返回 zip 路径。"""
+    """下载 zip 到 %TEMP%\\IMM-Pan-Auto-update\\（先写 .part，完成再改名）。返回 zip 路径。"""
     dest = download_dir() / archive
     part = dest.with_suffix(dest.suffix + ".part")
     req = urllib.request.Request(archive_url, headers={"User-Agent": f"{APP_NAME}-updater"})
@@ -317,18 +319,23 @@ def kill_main_program(grace_seconds: float = 6.0) -> None:
         return
     from app.single_instance import graceful_quit_running_instance_raw
 
-    exe = main_exe_path()
-    pids = _pids_by_exe_path(exe)
-    if not pids:
+    exes = [main_exe_path(), app_dir() / LEGACY_MAIN_EXE_NAME]
+
+    def _running_pids() -> list[int]:
+        found: list[int] = []
+        for exe in exes:
+            found.extend(_pids_by_exe_path(exe))
+        return found
+
+    if not _running_pids():
         return
     if graceful_quit_running_instance_raw():
         deadline = time.time() + grace_seconds
         while time.time() < deadline:
-            pids = _pids_by_exe_path(exe)
-            if not pids:
+            if not _running_pids():
                 return
             time.sleep(0.3)
-    for pid in _pids_by_exe_path(exe):
+    for pid in _running_pids():
         subprocess.run(
             ["taskkill", "/F", "/PID", str(pid)],
             capture_output=True, creationflags=_win_flags(), stdin=subprocess.DEVNULL,
@@ -347,7 +354,7 @@ def build_install_bat(zip_path: Path, target_dir: Path) -> str:
     template = (
         "@echo off\r\n"
         "chcp 65001 >nul\r\n"
-        "echo Pan-Auto - 自动更新安装程序\r\n"
+        "echo IMM-Pan-Auto - 自动更新安装程序\r\n"
         "echo.\r\n"
         "ping 127.0.0.1 -n 3 >nul\r\n"
         "echo 正在关闭旧进程...\r\n"
@@ -358,7 +365,7 @@ def build_install_bat(zip_path: Path, target_dir: Path) -> str:
         "ping 127.0.0.1 -n 2 >nul\r\n"
         "echo.\r\n"
         "echo 正在解压更新包...\r\n"
-        "set \"WORK_DIR=%TEMP%\\pan-auto-update-work-%RANDOM%\"\r\n"
+        "set \"WORK_DIR=%TEMP%\\imm-pan-auto-update-work-%RANDOM%\"\r\n"
         "mkdir \"%WORK_DIR%\" 2>nul\r\n"
         "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Expand-Archive -Path '@ZIP_PS@' -DestinationPath '%WORK_DIR%' -Force\" >> \"@APP@\\update.log\" 2>&1\r\n"
         "if errorlevel 1 (\r\n"
@@ -394,7 +401,7 @@ def write_install_bat(zip_path: Path, target_dir: Path) -> Path:
     实测（cmd /c 真跑）：带 BOM 时 cmd 把首行读成 "﻿@echo off" 报「不是内部或外部命令」，
     echo 关不掉；不带 BOM 时 `@echo off` 生效，chcp 65001 之后中文输出和 update.log 都正常。
     """
-    bat = Path(tempfile.gettempdir()) / f"pan-auto-update-{int(time.time() * 1000)}.bat"
+    bat = Path(tempfile.gettempdir()) / f"imm-pan-auto-update-{int(time.time() * 1000)}.bat"
     bat.write_bytes(build_install_bat(zip_path, target_dir).encode("utf-8"))
     return bat
 

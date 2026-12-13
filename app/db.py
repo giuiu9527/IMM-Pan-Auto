@@ -290,11 +290,12 @@ def get_task(task_id: int) -> Optional[dict]:
 def update_task(task_id: int, data: dict) -> None:
     with get_conn() as c:
         c.execute(
-            "UPDATE tasks SET account_id=?, link=?, pwd=?, target_dir=?, "
+            "UPDATE tasks SET account_id=?, kind=COALESCE(?, kind), link=?, pwd=?, target_dir=?, "
             "interval=?, rename_on=?, note=?, entity_id=?, entity_name=?, ad_skip=? "
             "WHERE id=?",
             (
                 data.get("account_id"),
+                data.get("kind"),
                 data.get("link", ""),
                 data.get("pwd", ""),
                 data.get("target_dir", "/"),

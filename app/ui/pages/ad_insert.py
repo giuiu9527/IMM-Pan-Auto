@@ -79,14 +79,25 @@ class InsertWorker(QThread):
             if self.mode == "random" and len(files) > 1:
                 files = [random.choice(files)]
             try:
+                from app.baidu.client import _share_err
+
                 res = client.copy_files(files, folder)
                 errno = res.get("errno")
                 if errno not in (0, None):
                     failed += 1
-                    msg = f"失败 errno={errno}"
+                    msg = _share_err(errno, "复制失败")
                     errors.append(f"{folder}: {msg}")
                     self.progress.emit(row, msg)
                 else:
+                    if res.get("taskid"):
+                        st = client.wait_task(res["taskid"])
+                        if st.get("status") != "success":
+                            failed += 1
+                            msg = f"复制任务未完成：{st.get('status', 'unknown')}"
+                            errors.append(f"{folder}: {msg}")
+                            self.progress.emit(row, msg)
+                            time.sleep(0.4)
+                            continue
                     ok += 1
                     self.progress.emit(row, f"已插入 {len(files)} 个文件")
             except Exception as e:  # noqa: BLE001
@@ -229,9 +240,9 @@ class AdInsertPage(QWidget):
         rl.setSpacing(12)
 
         self.header = PageHeader("插入任务", "先在左侧选好广告文件和目标文件夹，再扫描")
-        clear = button("清空", "Ghost", "trash")
-        clear.clicked.connect(self.clear_targets)
-        self.header.add_action(clear)
+        self.clear_btn = button("清空", "Ghost", "trash")
+        self.clear_btn.clicked.connect(self.clear_targets)
+        self.header.add_action(self.clear_btn)
         self.insert_btn = button("开始插入", "Primary", "play")
         self.insert_btn.clicked.connect(self.start_insert)
         self.header.add_action(self.insert_btn)
@@ -392,6 +403,7 @@ class AdInsertPage(QWidget):
             return
         self.insert_btn.setEnabled(False)
         self.scan_btn.setEnabled(False)
+        self.clear_btn.setEnabled(False)
         self.header.set_subtitle("正在插入广告文件…")
         worker = InsertWorker(self.account.currentData(), paths, self.targets, self.mode)
         worker.progress.connect(self._on_insert_progress)
@@ -401,12 +413,15 @@ class AdInsertPage(QWidget):
         worker.start()
 
     def _on_insert_progress(self, row: int, status: str):
+        if not (0 <= row < self.table.rowCount()):
+            return
         ok = status.startswith("已")
         self.table.setCellWidget(row, 2, pill_cell(status, "success" if ok else "danger"))
 
     def _on_insert_done(self, result: dict):
         self.insert_btn.setEnabled(True)
         self.scan_btn.setEnabled(True)
+        self.clear_btn.setEnabled(True)
         msg = f"完成：成功 {result['ok']} 个目标，失败 {result['failed']} 个"
         self.header.set_subtitle(msg)
         db.add_log("info", f"广告插入{msg}")

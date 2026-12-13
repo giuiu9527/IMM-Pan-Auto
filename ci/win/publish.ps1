@@ -1,11 +1,11 @@
 ﻿<#
-Pan-Auto 发布薄壳（123 云盘直链方案，见 D:\Test Code\软件包更新方式.md）
+IMM-Pan-Auto 发布薄壳（123 云盘直链方案，见 D:\Test Code\软件包更新方式.md）
 
 不自带上传逻辑，统一调用 D:\Test Code\123pan-更新工具\publish_123pan.js。
-网盘目录固定写死为 IMM-软件/Pan-Auto。
+网盘目录固定写死为 IMM-软件/IMM-Pan-Auto。
 
 用法（项目根目录）：
-  .\ci\win\publish.ps1                 # 发布当前 VERSION 对应的 dist\Pan-Auto-v<版本>-portable.zip
+  .\ci\win\publish.ps1                 # 发布当前 VERSION 对应的 dist\IMM-Pan-Auto-v<版本>-portable.zip
   .\ci\win\publish.ps1 -New            # 首次发布新软件（允许在网盘建目录）
   .\ci\win\publish.ps1 -Check          # 只看不改：检查账号、目录、文件列表、有无错位目录
   .\ci\win\publish.ps1 -Notes "说明"   # 自定义更新说明（默认取 RELEASE_NOTES.md 最上面一节）
@@ -25,7 +25,7 @@ $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Set-Location $root
 
-$appName = 'Pan-Auto'
+$appName = 'IMM-Pan-Auto'
 $commonScript = 'D:\Test Code\123pan-更新工具\publish_123pan.js'
 $manifestUrl = "https://1836258598.cdn.123clouddisk.com/1836258598/IMM-%E8%BD%AF%E4%BB%B6/$appName/update.json"
 
@@ -63,7 +63,7 @@ if ($version -notmatch '^\d+\.\d+\.\d+$') {
     throw "VERSION 文件内容不是 x.y.z 形式：$version"
 }
 
-$packageName = "Pan-Auto-v$version-portable"
+$packageName = "IMM-Pan-Auto-v$version-portable"
 $archive = Join-Path $root "dist\$packageName.zip"
 if (-not (Test-Path $archive)) {
     throw "找不到安装包：$archive（请先运行 .\ci\win\package.ps1）"
@@ -99,7 +99,7 @@ if ($manifest.version -ne $version) {
 }
 Write-Host "  [OK] update.json -> v$($manifest.version)" -ForegroundColor Green
 
-$headerFile = Join-Path ([IO.Path]::GetTempPath()) "pan-auto-pk-check.bin"
+$headerFile = Join-Path ([IO.Path]::GetTempPath()) "imm-pan-auto-pk-check.bin"
 & curl.exe -sS -r 0-3 -o $headerFile $manifest.archive_url
 $hdrBytes = [IO.File]::ReadAllBytes($headerFile)
 Remove-Item $headerFile -Force -ErrorAction SilentlyContinue

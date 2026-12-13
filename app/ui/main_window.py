@@ -212,7 +212,7 @@ class AccountCard(QFrame):
 
 
 class Sidebar(QWidget):
-    FULL_WIDTH = 204
+    FULL_WIDTH = 216
     COMPACT_WIDTH = 68
 
     def __init__(self, on_nav):
@@ -426,6 +426,7 @@ class MainWindow(QWidget):
         self.scheduler.swept.connect(self._on_scheduler_swept)
         self.scheduler.start()
         self.auto.scheduler = self.scheduler
+        self.friends.scheduler = self.scheduler
         self._setup_tray()
 
     def _on_scheduled_task_started(self, task_id: int):
@@ -441,7 +442,7 @@ class MainWindow(QWidget):
         if not self._app_icon.isNull():
             self.tray.setIcon(self._app_icon)
         self.tray.setToolTip(APP_TITLE)
-        menu = QMenu()
+        menu = QMenu(self)
         act_show = QAction("显示主界面", self)
         act_show.triggered.connect(self._show_window)
         act_quit = QAction("退出", self)
@@ -449,6 +450,7 @@ class MainWindow(QWidget):
         menu.addAction(act_show)
         menu.addSeparator()
         menu.addAction(act_quit)
+        self._tray_menu = menu
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(self._on_tray_activated)
         self.tray.show()
@@ -458,9 +460,16 @@ class MainWindow(QWidget):
             self._show_window()
 
     def _show_window(self):
-        self.showNormal()
+        self.setWindowState((self.windowState() & ~Qt.WindowMinimized) | Qt.WindowActive)
+        self.show()
         self.raise_()
         self.activateWindow()
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                ctypes.windll.user32.SetForegroundWindow(int(self.winId()))
+            except Exception:  # noqa: BLE001
+                pass
 
     def _quit_from_tray(self):
         self._really_quit = True
@@ -494,8 +503,27 @@ class MainWindow(QWidget):
                 self.scheduler.wait(3000)
         except Exception:  # noqa: BLE001
             pass
+        # 等待页面与更新检查工作线程收尾，避免退出时 QThread 仍在运行触发原生崩溃
+        worker_lists = [self._update_workers]
+        for page in self.pages.values():
+            if hasattr(page, "_workers"):
+                worker_lists.append(page._workers)
+            for attr in ("browser", "ad_browser", "folder_browser"):
+                br = getattr(page, attr, None)
+                if br is not None and hasattr(br, "_workers"):
+                    worker_lists.append(br._workers)
+        for wl in worker_lists:
+            for w in list(wl):
+                try:
+                    if w.isRunning():
+                        w.wait(2000)
+                except RuntimeError:
+                    pass
         if hasattr(self, "tray"):
             self.tray.hide()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
     def _on_scheduled_task_ran(self, task_id: int, result: dict):
         self.statusbar.set_text("后台调度器运行中 · 请遵守网盘服务条款，注意转存节流")
@@ -531,7 +559,7 @@ class MainWindow(QWidget):
             return
 
         box = QMessageBox(self)
-        box.setWindowTitle("关闭 Pan-Auto")
+        box.setWindowTitle(f"关闭 {APP_NAME}")
         box.setIcon(QMessageBox.Question)
         box.setText("要最小化到托盘，还是退出程序？")
         box.setInformativeText("最小化后程序在后台继续定时同步。")
@@ -575,13 +603,19 @@ class MainWindow(QWidget):
     # ---- 更新（123 云盘直链方案：主程序只负责拉起 update.exe）----
     def check_updates_on_startup(self):
         """启动后静默查一次；有新版本只在状态栏提示，不弹窗。"""
-        if _os.environ.get("PAN_AUTO_DISABLE_UPDATE") or not update_client.is_configured():
+        if (
+            _os.environ.get("IMM_PAN_AUTO_DISABLE_UPDATE")
+            or _os.environ.get("PAN_AUTO_DISABLE_UPDATE")
+            or not update_client.is_configured()
+        ):
             return
         if any(isinstance(w, UpdateCheckWorker) for w in self._update_workers):
             return
         worker = UpdateCheckWorker()
         worker.done.connect(self._on_startup_checked)
-        worker.finished.connect(lambda w=worker: self._update_workers.remove(w))
+        worker.finished.connect(
+            lambda w=worker: self._update_workers.remove(w) if w in self._update_workers else None
+        )
         self._update_workers.append(worker)
         worker.start()
 

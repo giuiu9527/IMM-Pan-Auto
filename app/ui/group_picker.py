@@ -46,6 +46,7 @@ class GroupPickerPopup(QFrame):
         self.account_id = account_id
         self._alive = True
         self._workers = []
+        self._seq = 0
         self.gid = ""
         self.gname = ""
         self.crumbs = []
@@ -106,9 +107,11 @@ class GroupPickerPopup(QFrame):
     def _spawn(self, fn, on_done):
         self.list.clear()
         self.hint.setText("加载中…")
+        self._seq += 1
+        seq = self._seq
         w = _Worker(fn)
-        w.done.connect(on_done)
-        w.error.connect(lambda m: self.hint.setText(f"加载失败：{m}"))
+        w.done.connect(lambda items, s=seq: s == self._seq and on_done(items))
+        w.error.connect(lambda m, s=seq: s == self._seq and self.hint.setText(f"加载失败：{m}"))
         w.finished.connect(lambda x=w: self._workers.remove(x) if x in self._workers else None)
         self._workers.append(w)
         w.start()

@@ -1,4 +1,4 @@
-# Pan-Auto · 百度网盘自动转存
+# IMM-Pan-Auto · 百度网盘自动转存
 
 定时把好友分享的链接 / 聊天发来的文件夹自动转存到自己的网盘，带关键字重命名清洗。
 
@@ -14,10 +14,10 @@ python main.py
 底部状态栏「检查更新」会启动程序目录里的独立更新器 `update.exe`：读取更新清单 → 比较版本 → 下载 → SHA-256 校验 → 关闭主程序覆盖安装 → 自动重启。发版步骤与协议见 [docs/UPDATE.md](docs/UPDATE.md)。
 
 ```powershell
-.\release.ps1 -Version 3.0.9     # 写 VERSION -> 提交推送 -> 打包 -> 发布到 123 云盘并自检
+.\release.ps1 -Version 3.0.10     # 写 VERSION -> 提交推送 -> 打包 -> 发布到 123 云盘并自检
 ```
 
-跳过启动时的静默更新检查：`$env:PAN_AUTO_DISABLE_UPDATE = "1"`。
+跳过启动时的静默更新检查：`$env:IMM_PAN_AUTO_DISABLE_UPDATE = "1"`。
 
 ## 功能一览（V3.0）
 

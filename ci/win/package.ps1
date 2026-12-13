@@ -1,15 +1,15 @@
 ﻿<#
-打包：PyInstaller 构建 -> dist\Pan-Auto-v<版本>-portable.zip + .sha256
+打包：PyInstaller 构建 -> dist\IMM-Pan-Auto-v<版本>-portable.zip + .sha256
 
 用法（项目根目录）：
-  .\ci\win\package.ps1              # 清空 dist\Pan-Auto 后重新构建再打包
-  .\ci\win\package.ps1 -SkipBuild   # 用现有 dist\Pan-Auto 直接打包（仅调试用）
+  .\ci\win\package.ps1              # 清空 dist\IMM-Pan-Auto 后重新构建再打包
+  .\ci\win\package.ps1 -SkipBuild   # 用现有 dist\IMM-Pan-Auto 直接打包（仅调试用）
 
 规则（软件包更新方式.md 第 3、4 节）：
-  - 版本号只从 VERSION 文件读；exe 的 VERSIONINFO 由 Pan-Auto.spec 从同一文件生成。
+  - 版本号只从 VERSION 文件读；exe 的 VERSIONINFO 由 IMM-Pan-Auto.spec 从同一文件生成。
   - zip 里是一层目录（目录名 = 包名），目录里是程序目录的全部内容。
   - .sha256 是 `小写hex  文件名`，两个空格，ASCII，无 BOM，无换行。
-  - 构建前删除 dist\Pan-Auto，避免历史残留文件被一起打进包里。
+  - 构建前删除 dist\IMM-Pan-Auto，避免历史残留文件被一起打进包里。
 #>
 [CmdletBinding()]
 param(
@@ -35,15 +35,15 @@ if (-not (Test-Path $py)) { throw "找不到虚拟环境 Python：$py" }
 $version = (Read-Utf8 (Join-Path $root 'VERSION')).Trim().TrimStart('v', 'V')
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "VERSION 文件内容不是 x.y.z 形式：$version" }
 
-$distApp = Join-Path $root 'dist\Pan-Auto'
+$distApp = Join-Path $root 'dist\IMM-Pan-Auto'
 if (-not $SkipBuild) {
     Write-Host "==> 清理旧构建并用 PyInstaller 构建 v$version（约 2-5 分钟）" -ForegroundColor Cyan
     if (Test-Path $distApp) { Remove-Item $distApp -Recurse -Force }
     $buildStart = Get-Date
-    Exec { & $py -m PyInstaller --noconfirm Pan-Auto.spec } 'PyInstaller 构建失败'
+    Exec { & $py -m PyInstaller --noconfirm IMM-Pan-Auto.spec } 'PyInstaller 构建失败'
 }
 
-foreach ($exe in 'Pan-Auto.exe', 'update.exe') {
+foreach ($exe in 'IMM-Pan-Auto.exe', 'update.exe') {
     $p = Join-Path $distApp $exe
     if (-not (Test-Path $p)) { throw "构建产物缺少 $exe：$p" }
     $fv = (Get-Item $p).VersionInfo.FileVersion
@@ -53,7 +53,7 @@ foreach ($exe in 'Pan-Auto.exe', 'update.exe') {
 $shipped = (Read-Utf8 (Join-Path $distApp '_internal\VERSION')).Trim()
 if ($shipped -ne $version) { throw "_internal\VERSION 是 $shipped，不等于 $version" }
 
-$packageName = "Pan-Auto-v$version-portable"
+$packageName = "IMM-Pan-Auto-v$version-portable"
 $dist = Join-Path $root 'dist'
 $stage = Join-Path $dist $packageName
 $archive = Join-Path $dist "$packageName.zip"

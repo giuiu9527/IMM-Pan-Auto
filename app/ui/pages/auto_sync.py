@@ -95,6 +95,7 @@ class TaskFormDialog(QDialog):
     def __init__(self, parent=None, task: dict | None = None):
         super().__init__(parent)
         self.editing_id = task["id"] if task else None
+        self._editing_kind = task.get("kind", "share") if task else None
         self.mode = "share"
         self.group_ref = None
         self._pickers = []
@@ -297,6 +298,10 @@ class TaskFormDialog(QDialog):
         if acc_id is None:
             QMessageBox.warning(self, "提示", "请先在「设置」添加并选择百度账号")
             return
+        acc = db.get_account(acc_id)
+        if not acc or (acc.get("provider") or "baidu") != "baidu":
+            QMessageBox.warning(self, "提示", "群文件夹同步仅支持百度网盘账号，请先选择百度账号")
+            return
         pop = GroupPickerPopup(acc_id, self)
         pop.picked.connect(self._on_group_picked)
         pop.destroyed.connect(lambda _=None, p=pop: self._pickers.remove(p) if p in self._pickers else None)
@@ -340,6 +345,18 @@ class TaskFormDialog(QDialog):
             self._set_tab("share")
             self.link.setText(task["link"] or "")
             self.pwd.setText(task.get("pwd") or "")
+        elif task.get("kind") == "friend":
+            # 好友任务保留原 kind，避免编辑后被错误改成群任务
+            self.seg.set_current("group")
+            self._set_tab("group")
+            self.seg.setEnabled(False)
+            self.group_ref = {
+                "gid": task.get("entity_id"),
+                "gname": task.get("entity_name"),
+                "display": task.get("entity_name"),
+                "kind": "friend",
+            }
+            self.group_display.setText(f"好友：{task.get('entity_name') or task.get('entity_id') or ''}")
         else:
             self.seg.set_current("group")
             self._set_tab("group")
@@ -367,11 +384,13 @@ class TaskFormDialog(QDialog):
         if account_id is None:
             QMessageBox.warning(self, "提示", "请先在「设置」添加并选择账号")
             return
-        target = (self.target.text().strip() or "/").replace("\\", "/")
-        if not target.startswith("/"):
-            target = "/" + target
-        if len(target) > 1:
-            target = target.rstrip("/")
+        target = (self.target.text().strip() or "/")
+        if not target.startswith("quark://"):
+            target = target.replace("\\", "/")
+            if not target.startswith("/"):
+                target = "/" + target
+            if len(target) > 1:
+                target = target.rstrip("/")
         common = {
             "account_id": account_id,
             "target_dir": target,
@@ -392,22 +411,33 @@ class TaskFormDialog(QDialog):
                 QMessageBox.warning(self, "提示", "请先选择要同步的群 / 群文件夹")
                 return
             ref = self.group_ref
-            folder = ""
-            if ref.get("fs_id"):
-                folder = json.dumps({
-                    "fs_id": ref["fs_id"],
-                    "msg_id": ref["msg_id"],
-                    "from_uk": ref.get("from_uk", ""),
-                })
-            data = {
-                **common,
-                "kind": "group",
-                "entity_id": str(ref["gid"]),
-                "entity_name": ref.get("display") or ref.get("gname"),
-                "link": folder,
-                "pwd": "",
-                "note": common["note"] or f"群：{ref.get('display') or ref.get('gname')}",
-            }
+            if ref.get("kind") == "friend":
+                data = {
+                    **common,
+                    "kind": "friend",
+                    "entity_id": str(ref["gid"]),
+                    "entity_name": ref.get("display") or ref.get("gname"),
+                    "link": "",
+                    "pwd": "",
+                    "note": common["note"] or f"好友：{ref.get('display') or ref.get('gname')}",
+                }
+            else:
+                folder = ""
+                if ref.get("fs_id"):
+                    folder = json.dumps({
+                        "fs_id": ref["fs_id"],
+                        "msg_id": ref["msg_id"],
+                        "from_uk": ref.get("from_uk", ""),
+                    })
+                data = {
+                    **common,
+                    "kind": "group",
+                    "entity_id": str(ref["gid"]),
+                    "entity_name": ref.get("display") or ref.get("gname"),
+                    "link": folder,
+                    "pwd": "",
+                    "note": common["note"] or f"群：{ref.get('display') or ref.get('gname')}",
+                }
         self.saved_data = data
         self.accept()
 

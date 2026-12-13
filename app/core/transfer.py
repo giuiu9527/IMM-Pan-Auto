@@ -199,17 +199,29 @@ def _folder_ref(link) -> Optional[dict]:
 
 
 def _enumerate_leaf_deep(
-    client, from_uk, msg_id, gid, direct, max_calls=800, max_items=8000
+    client,
+    from_uk,
+    msg_id,
+    gid,
+    direct,
+    max_calls=800,
+    max_items=8000,
+    ad_kw: Optional[list[str]] = None,
+    ad_wl: Optional[list[str]] = None,
 ):
     """递归枚举叶子文件夹下**所有层级**的项（文件+文件夹），供深层增量检测。
 
     只列一层的话，「已存在子文件夹内部新增的深层文件」永远发现不了；这里逐层深入，
     这样在文件夹 3 里新增的 ppt/mp4 也能被增量识别并同步。
     - `direct`：已列好的叶子直接子项，避免重复调用。
+    - 若传入 `ad_kw`，命中广告词的文件夹不再向下展开，避免其内部普通文件名触发无效整包转存。
     - 防爆上限：调用次数/项数超限即停（超大目录退化为不完全枚举，已发现的新项仍会同步）。
     """
     out = list(direct)
-    stack = [it for it in direct if it.get("isdir")]
+    stack = [
+        it for it in direct
+        if it.get("isdir") and not (ad_kw and is_ad_to_remove(it.get("server_filename", ""), ad_kw, ad_wl))
+    ]
     calls = 0
     while stack and calls < max_calls and len(out) < max_items:
         it = stack.pop()
@@ -221,7 +233,7 @@ def _enumerate_leaf_deep(
         time.sleep(0.15)
         for k in kids:
             out.append(k)
-            if k.get("isdir"):
+            if k.get("isdir") and not (ad_kw and is_ad_to_remove(k.get("server_filename", ""), ad_kw, ad_wl)):
                 stack.append(k)
     return out
 
@@ -686,6 +698,10 @@ def _run_msg_task(task: dict, log: Optional[LogFn] = None) -> dict:
         emit("error", f"[{name_tag}] 任务未绑定好友/群")
         return _result(error="未绑定好友/群")
 
+    ad_kw = ad_keywords() if task.get("ad_skip") else []
+    ad_wl = ad_whitelist() if task.get("ad_skip") else []
+    rules = db.list_rules(None) if task.get("rename_on") else []
+
     # 群"具体文件夹"任务：转存后要去掉百度自动重建的外层壳，落到叶子文件夹本身
     leaf_ref = _folder_ref(task.get("link")) if kind == "group" else None
     leaf_rel = ""
@@ -702,9 +718,15 @@ def _run_msg_task(task: dict, log: Optional[LogFn] = None) -> dict:
                 if "/" in p.strip("/"):
                     leaf_rel = "/" + p.strip("/").rsplit("/", 1)[0]
                     break
-            # ★递归遍历叶子下所有层级：深层子文件夹内新增的文件也能被增量发现
+            # ★递归遍历叶子下所有层级：深层子文件夹内新增的文件也能被增量发现（广告目录不展开）
             all_items = _enumerate_leaf_deep(
-                client, leaf_ref["from_uk"], leaf_ref["msg_id"], entity, direct
+                client,
+                leaf_ref["from_uk"],
+                leaf_ref["msg_id"],
+                entity,
+                direct,
+                ad_kw=ad_kw,
+                ad_wl=ad_wl,
             )
             messages = [
                 {"msg_id": leaf_ref["msg_id"], "from_uk": leaf_ref["from_uk"], "files": all_items}
@@ -714,10 +736,6 @@ def _run_msg_task(task: dict, log: Optional[LogFn] = None) -> dict:
     except Exception as e:  # noqa: BLE001
         emit("error", f"[{name_tag}] 拉取文件消息失败：{e}")
         return _result(error=str(e))
-
-    ad_kw = ad_keywords() if task.get("ad_skip") else []
-    ad_wl = ad_whitelist() if task.get("ad_skip") else []
-    rules = db.list_rules(None) if task.get("rename_on") else []
 
     # 先做去重/去广告筛选，没有新东西就不碰网盘（不建目录、不建中转目录）
     done_keys = db.get_transferred_keys(task_id)

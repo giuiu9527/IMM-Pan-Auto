@@ -97,15 +97,28 @@ class DeleteWorker(QThread):
             self.done.emit({"ok": False, "error": "账号不可用"})
             return
         try:
-            res = client.delete_files(self.paths)
-            errno = res.get("errno")
-            if errno in (0, None) and res.get("taskid") and hasattr(client, "wait_task"):
-                client.wait_task(res["taskid"])
-            self.done.emit({
-                "ok": errno in (0, None),
-                "error": res.get("message", "") if errno not in (0, None) else "",
-                "count": len(self.paths),
-            })
+            from app.baidu.client import _share_err
+
+            deleted = 0
+            for i in range(0, len(self.paths), 100):
+                batch = self.paths[i : i + 100]
+                res = client.delete_files(batch)
+                errno = res.get("errno")
+                if errno not in (0, None):
+                    msg = res.get("message") or _share_err(errno, "删除失败")
+                    self.done.emit({"ok": False, "error": msg, "count": deleted})
+                    return
+                if res.get("taskid") and hasattr(client, "wait_task"):
+                    st = client.wait_task(res["taskid"])
+                    if st.get("status") != "success":
+                        self.done.emit({
+                            "ok": False,
+                            "error": f"删除任务未完成：{st}",
+                            "count": deleted,
+                        })
+                        return
+                deleted += len(batch)
+            self.done.emit({"ok": True, "error": "", "count": deleted})
         except Exception as e:  # noqa: BLE001
             self.done.emit({"ok": False, "error": str(e)})
 

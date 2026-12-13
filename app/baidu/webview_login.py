@@ -61,8 +61,8 @@ def webview2_installed() -> bool:
     for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
         for k in keys:
             try:
-                h = winreg.OpenKey(root, k)
-                v, _ = winreg.QueryValueEx(h, "pv")
+                with winreg.OpenKey(root, k) as h:
+                    v, _ = winreg.QueryValueEx(h, "pv")
                 if v and v not in ("0.0.0.0", ""):
                     return True
             except OSError:

@@ -69,7 +69,7 @@ class InstallWorker(QThread):
 class UpdaterWindow(QWidget):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Pan-Auto 更新")
+        self.setWindowTitle("IMM-Pan-Auto 更新")
         self.setFixedSize(520, 420)
         self.setObjectName("Root")
         self.setAttribute(Qt.WA_StyledBackground, True)
@@ -177,7 +177,7 @@ class UpdaterWindow(QWidget):
             self.subtitle.setText(f"发布于 {info.get('published_at') or '—'}")
             self.versions.setText(f"v{info['local']}  →  v{info['remote']}")
             self.notes.setPlainText(info.get("notes") or "（本次没有附带更新说明）")
-            self.status.setText("点「立即更新」会下载并校验更新包，然后自动关闭 Pan-Auto、覆盖安装并重新启动。")
+            self.status.setText("点「立即更新」会下载并校验更新包，然后自动关闭 IMM-Pan-Auto、覆盖安装并重新启动。")
             self.update_btn.show()
             self.later_btn.setText("稍后")
             if self._auto or info.get("force"):
@@ -248,7 +248,7 @@ class UpdaterWindow(QWidget):
         elif stage == "installing":
             self.pill.set("安装中", "info")
             self.title.setText("正在安装")
-            self.status.setText("已关闭 Pan-Auto，安装脚本会覆盖文件并自动重新启动。")
+            self.status.setText("已关闭 IMM-Pan-Auto，安装脚本会覆盖文件并自动重新启动。")
 
     def _on_installed(self, bat: str):
         self.status.setText("安装脚本已启动，本窗口即将关闭。")

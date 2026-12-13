@@ -194,6 +194,15 @@ class SettingsPage(QWidget):
 
     def on_shown(self):
         self.refresh_accounts()
+        # 同步通用设置（例如用户在关闭弹窗里勾选「记住我的选择」后立即反映到设置页）
+        self.autostart_cb.blockSignals(True)
+        self.autostart_cb.setChecked(is_autostart_enabled())
+        self.autostart_cb.blockSignals(False)
+        cur = db.get_setting("close_action", "ask")
+        idx = self.close_action.findData(cur)
+        self.close_action.blockSignals(True)
+        self.close_action.setCurrentIndex(idx if idx >= 0 else 0)
+        self.close_action.blockSignals(False)
 
     def set_provider(self, provider: str):
         self.provider = provider

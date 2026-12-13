@@ -1,9 +1,8 @@
-"""Pan-Auto — 网盘自动转存/同步桌面工具
+"""IMM-Pan-Auto — 网盘自动转存/同步桌面工具
 
 入口：正常启动 GUI；带 --baidu-login 时以子进程模式跑 WebView2 登录；
-带 --headless 时只跑后台定时调度器，不建任何窗口（供 IMM 投屏 Next 的
-原生「网盘工具」标签驱动 —— 那边直接读写这里的 SQLite 数据库，调度器
-在自己的 60 秒扫描周期内就会捡起新增/修改的任务，不需要另外的通信协议）。
+带 --headless 时只跑后台定时调度器，不建任何窗口；
+带 --api <cmd> 时作为一次性 JSON 桥接调用既有协议函数。
 """
 import sys
 
@@ -15,25 +14,18 @@ def _run_login() -> int:
 
 
 def _run_api(command: str) -> int:
-    """One-shot JSON bridge for the native IMM 投屏 UI (see app/api_bridge.py).
+    """One-shot JSON bridge (see app/api_bridge.py).
 
     Reads one JSON object of arguments from stdin, calls the matching
-    existing Pan-Auto function, prints exactly one JSON object
+    existing IMM-Pan-Auto function, prints exactly one JSON object
     `{"ok": true, "data": ...}` or `{"ok": false, "error": "..."}` to
-    stdout, then exits. No Qt event loop needed -- these calls are already
-    plain synchronous functions once you strip the QThread wrapper the
-    PySide6 UI used to keep its own window responsive.
+    stdout, then exits.
     """
     import json
 
     from app.db import init_db
     from app import api_bridge
 
-    # Windows: a redirected/piped stdout still encodes to the console's ANSI
-    # codepage (GBK) by default, not UTF-8 -- print() would silently mangle
-    # or crash on non-ASCII filenames. Force real UTF-8 bytes on the wire so
-    # the C++ side gets valid JSON regardless of the system codepage. Same
-    # applies to stdin: read raw bytes and decode as UTF-8 ourselves.
     stdin_bytes = sys.stdin.buffer.read()
 
     def emit(payload: dict) -> None:
@@ -56,25 +48,30 @@ def _run_api(command: str) -> int:
 def _run_headless() -> int:
     """无界面模式：只初始化数据库、跑后台调度器，不创建任何窗口。
 
-    用 QSharedMemory 做单实例保护：如果已经有一个 --headless（或未来其它
-    调用方）实例在跑，直接退出，避免两个调度器同时轮询同一个数据库。
+    用内核命名互斥锁做单实例保护，避免多个调度器同时轮询同一个数据库。
     """
-    from PySide6.QtCore import QCoreApplication, QSharedMemory
+    from PySide6.QtCore import QCoreApplication
 
     from app.db import init_db
     from app.core.scheduler import Scheduler
+    from app.single_instance import HEADLESS_MUTEX_NAME, ProcessMutex
 
     app = QCoreApplication(sys.argv)
 
-    guard = QSharedMemory("PanAuto-HeadlessSingleInstance")
-    if not guard.create(1):
-        print("Pan-Auto headless already running, exiting.")
+    guard = ProcessMutex(HEADLESS_MUTEX_NAME)
+    if not guard.acquire():
+        print("IMM-Pan-Auto headless already running, exiting.")
         return 0
 
     init_db()
     scheduler = Scheduler()
     scheduler.start()
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        scheduler.stop()
+        scheduler.wait(3000)
+        guard.release()
 
 
 def main() -> int:
@@ -90,7 +87,7 @@ def main() -> int:
     # Windows：设置 AppUserModelID 让任务栏显示自定义图标
     if sys.platform == "win32":
         import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("PanAuto.App")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("IMM.PanAuto.App")
 
     from PySide6.QtWidgets import QApplication
     from PySide6.QtCore import Qt, QTimer
@@ -106,8 +103,10 @@ def main() -> int:
     )
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    # 托盘常驻时隐藏主窗口后，不能因为弹出的提示框关闭就触发整个程序退出
+    app.setQuitOnLastWindowClosed(False)
 
-    # 单实例：已有一份在跑就把它唤到前台，本进程直接退出（否则两个托盘图标、两个调度器）
+    # 单实例：内核互斥锁原子判定，已有一份在跑就唤到前台并退出（杜绝多开）
     from app.single_instance import SingleInstance
 
     guard = SingleInstance(app)

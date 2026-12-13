@@ -24,11 +24,12 @@ LEVELS = [
     ("", "全部"),
     ("ok", "成功"),
     ("info", "信息"),
+    ("warn", "警告"),
     ("skip", "跳过"),
     ("error", "失败"),
 ]
-LEVEL_KIND = {"ok": "success", "skip": "warning", "error": "danger", "info": "info"}
-LEVEL_TEXT = {"ok": "成功", "skip": "跳过", "error": "失败", "info": "信息"}
+LEVEL_KIND = {"ok": "success", "warn": "warning", "skip": "warning", "error": "danger", "info": "info"}
+LEVEL_TEXT = {"ok": "成功", "warn": "警告", "skip": "跳过", "error": "失败", "info": "信息"}
 
 
 class LogsPage(QWidget):

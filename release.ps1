@@ -1,5 +1,5 @@
 ﻿<#
-Pan-Auto 一键发版（123 云盘直链方案，见 docs/UPDATE.md）
+IMM-Pan-Auto 一键发版（123 云盘直链方案，见 docs/UPDATE.md）
 
 流程：写 VERSION -> 提交并推送 main -> ci\win\package.ps1 打包 -> ci\win\publish.ps1 发布并自检
 
@@ -8,7 +8,7 @@ Pan-Auto 一键发版（123 云盘直链方案，见 docs/UPDATE.md）
   .\release.ps1 -Version 3.0.9 -Notes "本次更新说明"   # 否则取 RELEASE_NOTES.md 最上面一节
   .\release.ps1 -Version 3.0.9 -New                   # 首次在 123 云盘建目录时加一次
   .\release.ps1 -Version 3.0.9 -SkipPush              # 不改动 git
-  .\release.ps1 -Version 3.0.9 -SkipBuild             # 用现有 dist\Pan-Auto 打包（调试用）
+  .\release.ps1 -Version 3.0.10 -SkipBuild             # 用现有 dist\IMM-Pan-Auto 打包（调试用）
   .\release.ps1 -Version 3.0.9 -SkipPublish           # 只打包不发布
 #>
 [CmdletBinding()]

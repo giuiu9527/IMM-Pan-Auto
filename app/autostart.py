@@ -6,6 +6,7 @@ from pathlib import Path
 from app.config import APP_NAME
 
 _REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+_LEGACY_APP_NAME = "Pan-Auto"
 
 
 def _exe_path() -> str:
@@ -22,21 +23,30 @@ def _exe_path() -> str:
 
 
 def is_autostart_enabled() -> bool:
-    """检查是否已设置开机自启。"""
+    """检查是否已设置开机自启（兼容旧版 Pan-Auto 键名）。"""
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _REG_PATH, 0, winreg.KEY_READ) as key:
-            winreg.QueryValueEx(key, APP_NAME)
-            return True
-    except FileNotFoundError:
-        return False
+            for name in (APP_NAME, _LEGACY_APP_NAME):
+                try:
+                    winreg.QueryValueEx(key, name)
+                    return True
+                except FileNotFoundError:
+                    continue
+            return False
     except OSError:
         return False
 
 
 def set_autostart(enabled: bool) -> None:
-    """启用或禁用开机自启。"""
+    """启用或禁用开机自启，同时清理旧版 Pan-Auto 自启项避免重复启动。"""
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, _REG_PATH, 0, winreg.KEY_SET_VALUE) as key:
+            # 清理旧名称的残留项
+            if _LEGACY_APP_NAME != APP_NAME:
+                try:
+                    winreg.DeleteValue(key, _LEGACY_APP_NAME)
+                except FileNotFoundError:
+                    pass
             if enabled:
                 winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, _exe_path())
             else:
