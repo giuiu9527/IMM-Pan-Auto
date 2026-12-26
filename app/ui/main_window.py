@@ -37,6 +37,7 @@ from app.ui.pages.ad_clean import AdCleanPage
 from app.ui.pages.settings import SettingsPage
 from app.ui.pages.logs import LogsPage
 from app.ui.pages.friend_message import FriendMessagePage
+from app.ui.pages.file_share import FileSharePage
 
 if getattr(sys, "frozen", False):
     # PyInstaller onedir：资源在 _internal 下（_MEIPASS），不是 exe 同级目录
@@ -48,6 +49,7 @@ else:
 # (key, 文字, 图标, 分组)
 NAV = [
     ("home", "概览", "home", "总览"),
+    ("files", "文件管理", "folder", "总览"),
     ("auto", "自动同步", "sync", "同步"),
     ("friends", "好友 / 群文件", "users", "同步"),
     ("rename", "批量重命名", "edit", "整理"),
@@ -292,12 +294,17 @@ class Sidebar(QWidget):
             w.setVisible(not compact)
         self._brand_layout.setContentsMargins(*((18, 16, 18, 12) if compact else (18, 16, 14, 12)))
         for sec in self._sections:
-            sec.setVisible(not compact)
+            sec.setVisible(not compact and self.height() >= 650)
         for btn in self.buttons.values():
             btn.set_compact(compact)
         self.card.set_compact(compact)
         self.style().unpolish(self)
         self.style().polish(self)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        for section in self._sections:
+            section.setVisible(not self._compact and self.height() >= 650)
 
 
 class UpdateCheckWorker(QThread):
@@ -404,6 +411,7 @@ class MainWindow(QWidget):
         self.auto.open_ad_settings.connect(lambda: self.navigate("adclean"))
 
         self.pages = {
+            "files": FileSharePage(),
             "home": self.home,
             "auto": self.auto,
             "rename": self.rename,
@@ -497,6 +505,7 @@ class MainWindow(QWidget):
             pass
 
     def _shutdown(self):
+        self.pages["files"].stop()
         try:
             if hasattr(self, "scheduler"):
                 self.scheduler.stop()

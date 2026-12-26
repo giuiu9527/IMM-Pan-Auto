@@ -18,7 +18,7 @@ from app import theme
 from app.netdisk import get_client_for_account
 from app.quark.client import display_path, is_quark_path
 from app.ui.icons import make_icon
-from app.ui.widgets import icon_button, ElidedLabel, fmt_size
+from app.ui.widgets import icon_button, ElidedLabel, fmt_size, fmt_time
 
 
 class ListWorker(QThread):
@@ -46,8 +46,9 @@ class NetdiskBrowser(QWidget):
 
     selected_changed = Signal(str)
 
-    def __init__(self):
+    def __init__(self, show_modified=False):
         super().__init__()
+        self.show_modified = show_modified
         self.cwd = "/"
         self._history: list[str] = []
         self.account_id = None
@@ -99,6 +100,17 @@ class NetdiskBrowser(QWidget):
         self._history.clear()
         self.load("/")
 
+    def clear_account(self):
+        self._seq += 1
+        self.account_id = None
+        self._items = []
+        self._history.clear()
+        self.cwd = "/"
+        self.path_label.setText("/")
+        self.filter.clear()
+        self.list.clear()
+        self.status.clear()
+
     def load(self, path: str = "/"):
         self.cwd = path or "/"
         shown = display_path(self.cwd)
@@ -148,16 +160,17 @@ class NetdiskBrowser(QWidget):
         items = [i for i in self._items if not q or q in (i.get("server_filename") or "").lower()]
         dirs = [i for i in items if i.get("isdir")]
         files = [i for i in items if not i.get("isdir")]
-        for it in dirs:
-            li = QListWidgetItem(self._folder_icon, it["server_filename"])
+        for it in dirs + files:
+            text = it["server_filename"]
+            if not it.get("isdir"):
+                text += "    " + (fmt_size(it.get("size")) or "0 B")
+            if self.show_modified:
+                modified = fmt_time(it.get("server_mtime") or it.get("local_mtime"), "%Y-%m-%d %H:%M")
+                if modified:
+                    text += "    修改于 " + modified
+            li = QListWidgetItem(self._folder_icon if it.get("isdir") else self._file_icon, text)
             li.setData(Qt.UserRole, it)
-            li.setToolTip(it["server_filename"])
-            self.list.addItem(li)
-        for it in files:
-            size = fmt_size(it.get("size", 0))
-            li = QListWidgetItem(self._file_icon, f"{it['server_filename']}    {size}")
-            li.setData(Qt.UserRole, it)
-            li.setToolTip(it["server_filename"])
+            li.setToolTip(text)
             self.list.addItem(li)
         self.status.setText(f"{len(dirs)} 个文件夹，{len(files)} 个文件" + ("（已筛选）" if q else "") + " · 双击进入文件夹")
 

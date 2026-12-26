@@ -81,6 +81,13 @@ def init_db() -> None:
                 UNIQUE(task_id, fs_key)
             );
 
+            CREATE TABLE IF NOT EXISTS share_codes (
+                account_id INTEGER NOT NULL,
+                share_id TEXT NOT NULL,
+                code TEXT NOT NULL,
+                PRIMARY KEY(account_id, share_id)
+            );
+
             CREATE TABLE IF NOT EXISTS app_settings (
                 key         TEXT PRIMARY KEY,
                 value       TEXT
@@ -89,6 +96,7 @@ def init_db() -> None:
         )
         _migrate_single_account(c)
         _ensure_column(c, "accounts", "provider", "TEXT NOT NULL DEFAULT 'baidu'")
+        _ensure_column(c, "share_codes", "view_limit", "INTEGER")
         _ensure_column(c, "tasks", "account_id", "INTEGER")
         # 好友/群同步任务：绑定的实体（好友 uk / 群 gid）+ 显示名 + 是否去广告
         _ensure_column(c, "tasks", "entity_id", "TEXT")
@@ -224,12 +232,30 @@ def delete_account(account_id: int) -> None:
             "SELECT is_active FROM accounts WHERE id=?", (account_id,)
         ).fetchone()
         c.execute("DELETE FROM accounts WHERE id=?", (account_id,))
+        c.execute("DELETE FROM share_codes WHERE account_id=?", (account_id,))
         if was_active and was_active["is_active"]:
             nxt = c.execute(
                 "SELECT id FROM accounts ORDER BY created_at LIMIT 1"
             ).fetchone()
             if nxt:
                 c.execute("UPDATE accounts SET is_active=1 WHERE id=?", (nxt["id"],))
+
+
+def set_share_code(account_id, share_id, code, view_limit=None):
+    with get_conn() as c:
+        if code:
+            c.execute("""INSERT OR REPLACE INTO share_codes (account_id, share_id, code, view_limit)
+                         SELECT id, ?, ?, ? FROM accounts WHERE id=?""",
+                      (str(share_id), code, view_limit, account_id))
+        else:
+            c.execute("DELETE FROM share_codes WHERE account_id=? AND share_id=?",
+                      (account_id, str(share_id)))
+
+
+def share_details(account_id):
+    with get_conn() as c:
+        return {int(row["share_id"]): (row["code"], row["view_limit"]) for row in c.execute(
+            "SELECT share_id, code, view_limit FROM share_codes WHERE account_id=?", (account_id,))}
 
 
 def account_count(provider: str | None = None) -> int:

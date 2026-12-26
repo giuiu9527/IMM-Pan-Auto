@@ -3,6 +3,7 @@
 Phase 1 仅实现：取用户信息、取 bdstoken、列目录、校验登录态。
 分享链接转存 / 好友消息转存将在后续阶段补全（已留好方法骨架）。
 """
+import hashlib
 import re
 import time
 import json
@@ -110,6 +111,87 @@ class BaiduPanClient:
                 break
             page += 1
         return out
+
+    def _share_request(self, action, *, data=None, **params):
+        """管理自己的分享。写请求超时后不重试，避免重复创建。"""
+        try:
+            query = self._mbox_params(params)
+            if not query["bdstoken"]:
+                raise RuntimeError("登录已失效，请重新登录百度网盘")
+            url = "https://pan.baidu.com/share/" + action
+            if data is None:
+                response = self.s.get(url, params=query, timeout=20)
+            else:
+                response = self.s.post(url, params=query, data=data, timeout=20)
+            response.raise_for_status()
+            result = response.json()
+        except (requests.RequestException, ValueError):
+            raise RuntimeError("请求结果未知，请刷新分享记录核对") from None
+        if not isinstance(result, dict) or result.get("errno") is None:
+            raise RuntimeError("百度返回异常，请刷新分享记录核对")
+        if result["errno"] != 0:
+            msg = result.get("show_msg") or result.get("errmsg") or "百度网盘操作失败"
+            raise RuntimeError(f"{msg}（错误码 {result['errno']}）")
+        return result
+
+    def create_share(self, items, period, pwd, *, limit_one=False):
+        ids = [int(item["fs_id"]) for item in items]
+        if not ids or min(ids) <= 0 or period not in (0, 1, 7, 30, 365):
+            raise ValueError("请选择文件和有效期")
+        if not re.fullmatch(r"[a-zA-Z0-9]{4}", pwd):
+            raise ValueError("提取码须为 4 位英文字母或数字")
+        d = self._share_request("set", data={
+            "fid_list": json.dumps(ids), "schannel": 4, "channel_list": "[]",
+            "period": period, "pwd": pwd, "view_cnt": int(limit_one), "eflag_disable": "true",
+        })
+        link = d.get("shorturl") or d.get("link")
+        if not link or not d.get("shareid"):
+            raise RuntimeError("百度未返回完整链接，请刷新分享记录核对")
+        created = int(d.get("ctime") or time.time())
+        name = items[0]["server_filename"]
+        return dict(id=int(d["shareid"]), name=name if len(ids) == 1 else f"{name} 等 {len(ids)} 项",
+                    link=link, pwd=pwd, created=created, status=0, view_limit=int(limit_one),
+                    expires=created + period * 86400 if period else 0)
+
+    def share_password(self, share_id):
+        """按百度「我的分享」接口约定，取当前账号所建链接的提取码。"""
+        sid = int(share_id)
+        sign = hashlib.md5(f"{sid}_sharesurlinfo!@#".encode(), usedforsecurity=False).hexdigest()
+        data = self._share_request("surlinfoinrecord", shareid=sid, sign=sign)
+        pwd = data.get("pwd")
+        return pwd if pwd and pwd != "0" else ""
+
+    def list_shares(self):
+        records = {}
+        page = 1
+        while True:
+            d = self._share_request("record", page=page, num=100, order="ctime", desc=1)
+            rows = d.get("list")
+            if not isinstance(rows, list):
+                raise RuntimeError("百度未返回分享列表")
+            before = len(records)
+            for x in rows:
+                sid = int(x["shareId"])
+                created = int(x["ctime"])
+                expires = int(x.get("lastExpireTime") or 0)
+                if not expires and x.get("expiredTime"):
+                    expires = created + int(x["expiredTime"])
+                name = (x.get("typicalPath") or "").rstrip("/").rsplit("/", 1)[-1]
+                name = name or x.get("name") or str(sid)
+                count = len(x.get("fsIds") or [])
+                records[sid] = dict(
+                    id=sid, name=f"{name} 等 {count} 项" if count > 1 else name,
+                    link=x.get("shortlink") or "", pwd=x.get("passwd") or "",
+                    created=created, expires=expires, status=int(x.get("status", 0)),
+                )
+            if not int(d.get("nextpage", len(rows) == 100)):
+                return list(records.values())
+            if len(records) == before:
+                raise RuntimeError("分享记录分页异常，请稍后刷新")
+            page += 1
+
+    def cancel_share(self, share_id):
+        self._share_request("cancel", data={"shareid_list": json.dumps([int(share_id)])})
 
     def create_dir(self, path: str) -> dict:
         """创建目录。**rtype=0**：路径已存在时返回 errno=-8，不会另建副本。
