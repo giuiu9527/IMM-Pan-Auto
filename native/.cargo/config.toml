@@ -1,0 +1,4 @@
+# The portable package must run on a clean Windows installation. Keep the CRT
+# in each binary so the updater can also run from a temporary directory.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

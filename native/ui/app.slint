@@ -1,0 +1,403 @@
+import { Button, LineEdit, TextEdit, ComboBox, CheckBox, ListView, Palette, AboutSlint } from "std-widgets.slint";
+
+export struct Entry { title: string, sub: string, end: string, checked: bool, openable: bool, tone: int }
+export struct TaskRow { tid: int, title: string, sub: string, period: string, state: string, last: string, enabled: bool, busy: bool, failed: bool }
+
+global Theme {
+    out property <color> ink: #0f213a;
+    out property <color> caption: #52647c;
+    out property <color> edge: #dfe6f0;
+    out property <color> mist: #f5f8fc;
+    out property <color> current: #e6efff;
+    out property <color> accent: #205bd6;
+    out property <color> ok: #087754;
+    out property <color> danger: #bc3429;
+}
+component Label inherits Text {
+    color: Theme.ink; font-size: 14px; overflow: elide; vertical-alignment: center;
+}
+component Caption inherits Label { color: Theme.caption; font-size: 13px; }
+component Heading inherits Label { font-size: 17px; font-weight: 700; }
+component Rule inherits Rectangle { height: 1px; background: Theme.edge; }
+component Panel inherits Rectangle { background: white; border-color: Theme.edge; border-width: 1px; border-radius: 12px; }
+component Act inherits Button { height: 36px; horizontal-stretch: 0; }
+component Field inherits LineEdit { height: 36px; }
+component Nav inherits Rectangle {
+    in property <string> label;
+    in property <image> glyph;
+    in property <bool> current;
+    in property <bool> available: true;
+    callback go();
+    height: 44px; border-radius: 8px;
+    background: current ? Theme.current : hover.has-hover ? #edf2f8 : transparent;
+    border-width: focus.has-focus ? 1px : 0px; border-color: Theme.accent;
+    accessible-role: button; accessible-label: label;
+    accessible-action-default => { if available {go();} }
+    forward-focus: focus;
+    HorizontalLayout {
+        padding-left: 15px; spacing: 13px; cross-axis-alignment: center;
+        Image { source: glyph; colorize: current ? Theme.accent : Theme.caption; width: 19px; height: 19px; }
+        Label { text: root.label; color: root.current ? Theme.accent : Theme.ink; font-weight: root.current ? 700 : 400; }
+    }
+    focus := FocusScope {
+        enabled: root.available;
+        key-pressed(event) => { if event.text == Key.Return || event.text == " " {root.go();return accept;} return reject; }
+    }
+    hover := TouchArea { enabled: root.available; mouse-cursor: pointer; clicked => { root.go(); } }
+}
+component Blank inherits VerticalLayout {
+    in property <string> title;
+    in property <string> help;
+    alignment: center; spacing: 8px;
+    Heading { text: root.title; horizontal-alignment: center; }
+    Caption { text: root.help; horizontal-alignment: center; }
+    @children
+}
+export component MainWindow inherits Window {
+    title: "IMM-Pan-Auto  ·  网盘自动转存"; icon: @image-url("cloud.svg");
+    default-font-family: "Microsoft YaHei UI"; default-font-size: 14px;
+    min-width: 1080px; min-height: 680px; preferred-width: 1192px; preferred-height: 756px;
+    background: Theme.mist;
+    init => { Palette.color-scheme = ColorScheme.light; }
+    in property <[image]> icons;
+    in property <[string]> pages: ["同步概览","自动同步","网盘文件","好友与群文件","批量重命名","广告清理","运行记录","账号与设置","分享记录","广告插入"];
+    in-out property <int> page;
+    in-out property <bool> busy;
+    in-out property <bool> online;
+    in-out property <bool> legacy;
+    in-out property <bool> picking;
+    in-out property <string> notice: "正在连接同步引擎…";
+    in-out property <bool> error;
+    in-out property <string> summary;
+    in-out property <string> version;
+    in-out property <string> core-status;
+    in-out property <[TaskRow]> tasks;
+    in-out property <[string]> accounts;
+    in-out property <int> account;
+    in-out property <[Entry]> rows;
+    in-out property <int> selected: -1;
+    in-out property <int> picked;
+    in-out property <string> filter;
+    in-out property <string> detail;
+    in-out property <string> empty-text: "暂无记录";
+    in-out property <int> editing;
+    in-out property <string> note;
+    in-out property <string> source;
+    in-out property <string> link;
+    in-out property <string> pwd;
+    in-out property <string> target: "/我的资源";
+    in-out property <int> interval: 3;
+    in-out property <[string]> frequencies;
+    in-out property <bool> rename;
+    in-out property <bool> ad;
+    in-out property <bool> active: true;
+    in-out property <string> directory: "/";
+    in-out property <string> destinations;
+    in-out property <int> duration: 1;
+    in-out property <string> passcode;
+    in-out property <bool> separate;
+    in-out property <bool> once;
+    in-out property <int> provider;
+    in-out property <string> cookie;
+    in-out property <bool> autostart;
+    in-out property <string> trail;
+    in-out property <bool> can-back;
+    in-out property <string> keywords;
+    in-out property <string> whitelist;
+    in-out property <int> disposition;
+    in-out property <string> fallback;
+    in-out property <string> rules;
+    in-out property <bool> include-dirs: true;
+    in-out property <bool> include-files: true;
+    in-out property <int> severity;
+    in-out property <string> links;
+    callback action(string,int);
+    private property <bool> files: page==2 || page==9;
+    private property <bool> plan: page==4 || page==5;
+    private property <bool> listing: files || plan || page==3 || page==6 || page==8;
+    private property <bool> checkable: listing && page!=6 && (page!=3 || can-back) && !picking;
+    HorizontalLayout {
+        Rectangle {
+            width: 202px; background: #fafcff;
+            VerticalLayout {
+                x: 0px; y: 0px; width: parent.width; height: parent.height;
+                padding: 12px; spacing: 4px;
+                HorizontalLayout {
+                    height: 68px; padding-left: 6px; spacing: 9px; cross-axis-alignment: center;
+                    Image {source: @image-url("cloud.svg"); width: 34px; height: 34px;}
+                    VerticalLayout {alignment: center; spacing: 3px;
+                        Label {text: "IMM-Pan-Auto"; font-size: 15px; font-weight: 700;}
+                        Caption {text: "网盘自动转存"; font-size: 12px;}
+                    }
+                }
+                for idx[i] in [0,1,3,2,8,4,5,9,6,7]: VerticalLayout {
+                    if i==5: Rectangle {height: 28px; Rule {y: 13px;}}
+                    Nav {
+                        glyph: root.icons[idx]; label: root.pages[idx]; current: root.page==idx; available: !root.busy;
+                        go => { root.action("page",idx); }
+                    }
+                }
+                Rectangle {vertical-stretch: 1;}
+                Rule {}
+                VerticalLayout {padding: 10px; spacing: 6px; height: root.height<700px ? 40px : 68px;
+                    HorizontalLayout {spacing: 8px; cross-axis-alignment: center;
+                        Rectangle {width: 8px; height: 8px; border-radius: 4px; background: root.online ? Theme.ok : Theme.danger;}
+                        Label {text: root.online ? "同步引擎在线" : "引擎未连接"; font-size: 13px; font-weight: 600;}
+                    }
+                    if root.height>=700px: Caption {text: root.version; font-size: 12px;}
+                }
+            }
+        }
+        Rectangle{width: 1px; background: Theme.edge;}
+        VerticalLayout {
+            HorizontalLayout {
+                padding-left: 28px; padding-right: 28px; height: 88px; spacing: 12px; cross-axis-alignment: center;
+                VerticalLayout {alignment: center; spacing: 4px; horizontal-stretch: 1;
+                    Heading {font-size: 24px; text: root.picking ? "选择网盘目录" : root.page==1 && root.editing>0 ? "编辑同步任务" : root.pages[root.page];}
+                    Caption {text: root.page==0 ? root.summary : root.page==7 ? "账号凭据由当前 Windows 用户加密保存" : root.page==6 ? "按任务编号、文件名或错误码查找最近 400 条记录" : root.page==3 ? "百度网盘消息 · 进入文件夹后可指定同步范围" : root.page==1 ? "从分享链接新建任务，或到好友与群文件选择来源" : root.page==4 ? "全局规则按行执行，先预览再应用" : root.page==5 ? "白名单优先，扫描结果需手动确认" : root.page==9 ? "将勾选的百度网盘文件复制到多个目录" : root.page==8 ? "管理百度网盘中已创建的分享" : "查看目录、设置同步位置或创建分享";}
+                }
+                if root.page!=0 && root.page!=6 && root.page!=7: ComboBox {
+                    width: 222px; height: 36px; model: root.accounts; current-index <=> root.account;
+                    enabled: !root.busy && !root.picking && root.accounts.length>0;
+                    selected(_) => {root.action("account",self.current-index);}
+                }
+                if root.page==0: Act { width: 118px; text: "新建任务"; primary: true; enabled: !root.busy; clicked => {root.action("page",1);} }
+                if root.page==0 || root.page==7 || root.page==6: Act {width: 80px; text:"刷新"; enabled: !root.busy; clicked => {root.action("refresh",0);} }
+            }
+            VerticalLayout {
+                padding-left: 28px; padding-right: 28px; spacing: 14px;
+                if root.page==0: Panel {
+                    VerticalLayout {
+                        padding: 1px;
+                        HorizontalLayout {height: 58px; padding-left: 20px; padding-right: 18px; spacing: 14px; cross-axis-alignment: center;
+                            Heading {text: "同步任务"; width: 76px;}
+                            Caption {text: root.core-status; color: root.legacy ? Theme.danger : Theme.caption; horizontal-stretch: 1;}
+                            Act {width: 128px; text: "查看运行记录"; enabled: !root.busy; clicked => {root.action("page",6);} }
+                        }
+                        Rule {}
+                        if root.tasks.length>0: HorizontalLayout {
+                            height: 38px; padding-left: 20px; padding-right: 18px; spacing: 12px;
+                            Caption {text: "任务 / 网盘位置";}
+                            Caption {text: "同步频率"; width: 92px;}
+                            Caption {text: "状态 / 上次执行"; width: 136px;}
+                            Caption {text: "操作"; width: 302px;}
+                        }
+                        if root.tasks.length>0: ListView {
+                            for row in root.tasks: Rectangle {
+                                height: 78px;
+                                background: row.busy ? #f0f6ff : white;
+                                Rule {y: 0px;}
+                                HorizontalLayout {padding-left: 20px; padding-right: 18px; spacing: 12px; cross-axis-alignment: center;
+                                    VerticalLayout {alignment: center; spacing: 6px;
+                                        Label {text: row.title; font-weight: 600;}
+                                        Caption {text: row.sub;}
+                                    }
+                                    Label {text: row.period; width: 92px;}
+                                    VerticalLayout {width: 136px; alignment: center; spacing: 6px;
+                                        Label {text: row.state; font-weight: 600; color: row.busy ? Theme.accent : !row.enabled ? Theme.caption : row.failed ? Theme.danger : Theme.ok;}
+                                        Caption {text: row.last; font-size: 12px;}
+                                    }
+                                    HorizontalLayout {width: 302px; spacing: 6px; cross-axis-alignment: center;
+                                        Act {text: "同步"; enabled: !root.busy && !row.busy; clicked => {root.action("run",row.tid);} }
+                                        Act {text: row.enabled ? "暂停" : "启用"; enabled: !root.busy && !row.busy; clicked => {root.action("toggle",row.tid);} }
+                                        Act {text: "编辑"; enabled: !root.busy && !row.busy; clicked => {root.action("task",row.tid);} }
+                                        Act {text: "记录"; enabled: !root.busy; clicked => {root.action("task-log",row.tid);} }
+                                        Act {text: "删除"; enabled: !root.busy && !row.busy; clicked => {root.action("delete_task",row.tid);} }
+                                    }
+                                }
+                            }
+                        }
+                        if root.tasks.length==0: Blank {
+                            title: root.online ? (root.accounts.length==0 ? "先连接你的网盘" : "还没有同步任务") : "正在连接后台";
+                            help: root.accounts.length==0 ? "支持百度网盘网页登录，以及百度和夸克 Cookie 登录" : "粘贴分享链接，选择保存位置和同步频率。";
+                            HorizontalLayout {alignment: center; padding-top: 14px;
+                                Act {text: root.accounts.length==0 ? "添加账号" : "新建任务"; enabled: !root.busy && root.online; primary: true; clicked => {root.action("page",root.accounts.length==0 ? 7 : 1);} }
+                            }
+                        }
+                    }
+                }
+                if root.page==1: Panel {
+                    VerticalLayout { padding: 26px; spacing: 14px;
+                        Heading {text: root.editing>0 ? "任务 #" + root.editing : "新建同步任务";}
+                        HorizontalLayout {spacing: 14px;
+                            Label {text: "任务名称"; width: 88px;}
+                            Field {text <=> root.note; placeholder-text: "例如：每周课程资料";}
+                        }
+                        HorizontalLayout {spacing: 14px;
+                            Label {text: root.source=="" ? "分享链接" : "消息来源"; width: 88px;}
+                            if root.source=="": Field { text <=> root.link; placeholder-text: "粘贴百度或夸克分享链接，可带提取码"; }
+                            if root.source=="": Field { width: 138px; text <=> root.pwd; placeholder-text: "提取码（可选）"; }
+                            if root.source!="": Label { text: root.source; }
+                            Act {text: "选择好友或群"; enabled: !root.busy; clicked => {root.action("page",3);} }
+                        }
+                        HorizontalLayout {spacing: 14px;
+                            Label {text: "保存位置"; width: 88px;}
+                            Field {text <=> root.target; placeholder-text: "/我的资源";}
+                            Act {text: "浏览目录"; enabled: !root.busy; clicked => {root.action("choose-dir",0);} }
+                        }
+                        HorizontalLayout {spacing: 14px;
+                            Label {text: "同步频率"; width: 88px;}
+                            ComboBox {width: 180px; height: 36px; model: root.frequencies; current-index <=> root.interval;}
+                            CheckBox {text: "保存后启用"; checked <=> root.active; enabled: !root.legacy || root.active;}
+                            if root.legacy: Caption {text:"旧版正在运行，请先保存为暂停状态。"; color: Theme.danger;}
+                            Rectangle {}
+                        }
+                        Rule {}
+                        HorizontalLayout {spacing: 14px;
+                            Label {text: "文件处理"; width: 88px;}
+                            CheckBox {text: "过滤广告"; checked <=> root.ad;}
+                            CheckBox {text: "应用改名规则"; checked <=> root.rename;}
+                            Rectangle {}
+                        }
+                        Caption {text: root.source=="" ? "广告规则用于新转存的内容。要处理已有文件，请到「广告清理」预览并确认。" : "消息任务会跳过广告，保留其他文件。同名文件会自动跳过。"; wrap: word-wrap;}
+                        Rectangle {}
+                        HorizontalLayout {spacing: 12px;
+                            if root.editing>0: Act {text:"重置去重记录"; enabled: !root.busy; clicked => {root.action("reset",root.editing);} }
+                            if root.editing>0 && root.source=="": Act {text:"检查已保存链接"; enabled: !root.busy; clicked => {root.action("inspect_source",root.editing);} }
+                            Rectangle {}
+                            Act { text: "取消"; enabled: !root.busy; clicked => {root.action("page",0);} }
+                            Act {text: "保存任务"; primary: true; enabled: !root.busy; clicked => {root.action("save_task",0);} }
+                        }
+                    }
+                }
+                if root.page==7: Panel {
+                    VerticalLayout {padding: 24px; spacing: 14px;
+                        HorizontalLayout {spacing: 12px;
+                            Heading {text: "网盘账号"; horizontal-stretch: 1;}
+                            Act {text: "百度网页登录"; width: 146px; enabled: !root.busy; primary: true; clicked => {root.action("login",0);} }
+                        }
+                        if root.accounts.length==0: Caption {text: "尚未登录。网页登录完成后，账号会自动出现在这里。";}
+                        if root.accounts.length>0: ListView {
+                            for account[i] in root.accounts: Rectangle {height: 48px;
+                                HorizontalLayout {spacing: 10px; cross-axis-alignment: center;
+                                    Label {text: account;}
+                                    Act {text: "查看文件"; width: 104px; enabled: !root.busy; clicked => {root.action("browse-account",i);} }
+                                    Act {text: "移除"; width: 76px; enabled: !root.busy; clicked => {root.action("delete_account",i);} }
+                                }
+                            }
+                        }
+                        HorizontalLayout {spacing: 10px;
+                            ComboBox {model:["百度网盘","夸克网盘"]; width: 160px; height: 36px; current-index <=> root.provider;}
+                            Field {input-type: password; placeholder-text: "粘贴当前账号 Cookie";text <=> root.cookie;}
+                            Act {text: "验证并添加"; enabled: !root.busy && root.cookie!=""; clicked => {root.action("add_account",0);} }
+                        }
+                        Rule {}
+                        Heading {text: "后台运行";}
+                        Caption {text: "关闭窗口会释放界面内存。后台继续定时同步，点击系统托盘图标可重新打开。"; wrap: word-wrap;}
+                        HorizontalLayout {spacing: 12px;
+                            CheckBox {text: "登录 Windows 时启动同步引擎"; checked <=> root.autostart; enabled: !root.busy; toggled => {root.action("autostart",0);} }
+                            Rectangle {}
+                            Act {text: "检查更新"; enabled: !root.busy; clicked => {root.action("update",0);} }
+                            Act {text: "停止后台并退出"; enabled: !root.busy; clicked => {root.action("quit",0);} }
+                        }
+                        AboutSlint {height: 110px;}
+                    }
+                }
+                if root.listing: HorizontalLayout {spacing: 16px;
+                    if root.plan: Panel {width: 320px;
+                        VerticalLayout {padding: 18px; spacing: 12px;
+                            if root.page==4: Heading {text:"改名规则";}
+                            if root.page==4: Caption {text:"每行一条，支持替换、删除、正则、前缀和后缀。";wrap: word-wrap;}
+                            if root.page==4: TextEdit {text <=> root.rules; placeholder-text: "替换 原词 => 新词\n删除 多余文字\n正则 第(\\d+)期 => 第$1集\n前缀 课程\n后缀 完整版";}
+                            if root.page==4: HorizontalLayout {
+                                CheckBox {text:"文件";checked <=> root.include-files;}
+                                CheckBox {text:"文件夹";checked <=> root.include-dirs;}
+                            }
+                            if root.page==5: Heading {text:"广告关键词";}
+                            if root.page==5: Caption {text:"换行或逗号分隔，可写成「词=替换内容」。"; wrap: word-wrap;}
+                            if root.page==5: TextEdit {text <=> root.keywords; min-height: 88px;}
+                            if root.page==5: Label {text:"白名单";}
+                            if root.page==5: TextEdit {text <=> root.whitelist; placeholder-text:"命中后保留"; height: 68px;}
+                            if root.page==5: ComboBox {model:["同步时跳过，手动清理时删除","替换或改名"]; current-index <=> root.disposition; height: 36px;}
+                            if root.page==5 && root.disposition==1: Field {text <=> root.fallback; placeholder-text:"兜底名称，留空则移除关键词";}
+                            Act {text:"保存全局规则"; enabled: !root.busy;clicked => {root.action("save_settings",0);} }
+                        }
+                    }
+                    Panel {
+                        VerticalLayout {padding: 16px; spacing: 12px;
+                            if root.files || root.plan: HorizontalLayout {spacing: 8px;
+                                if root.files: Act {text: "上一级"; enabled: !root.busy && root.directory!="/"; clicked => {root.action("parent",0);} }
+                                Field {text <=> root.directory; enabled: !root.busy; placeholder-text:"输入网盘路径";accepted => {root.action("load",0);} }
+                                if root.plan: Act {text:"浏览目录";enabled: !root.busy;clicked => {root.action("choose-dir",0);} }
+                                Act {text: root.files ? "打开目录" : root.page==4 ? "预览改名" : "扫描广告";primary: true; enabled: !root.busy;clicked => {root.action("load",0);} }
+                                if root.picking: Act {text:"取消"; enabled: !root.busy; clicked => {root.action("cancel-dir",0);} }
+                                if root.files: Act {text:root.picking ? "选择当前目录" : "设为同步位置";enabled: !root.busy;clicked => {root.action("use-dir",0);} }
+                            }
+                            if root.page==3: HorizontalLayout {spacing: 8px;
+                                Act {text:"我的群";enabled: !root.busy;clicked => {root.action("groups",0);} }
+                                Act {text:"好友";enabled: !root.busy;clicked => {root.action("friends",0);} }
+                                Act {text:"返回上级";enabled: root.can-back && !root.busy; clicked => {root.action("back",0);} }
+                                Label {text: root.trail; font-weight: 600;}
+                                Act {text:"定时同步此处";primary:true; enabled: root.can-back && !root.busy;clicked => {root.action("schedule",0);} }
+                            }
+                            HorizontalLayout {spacing: 8px;
+                                if root.checkable: Act {text: "全选 / 取消";enabled: !root.busy && root.rows.length>0; clicked => {root.action("all",0);} }
+                                if root.page==6: ComboBox {model: ["全部级别","错误","警告","成功","跳过","信息"];current-index <=> root.severity; width: 160px; height: 36px; selected(_) => {root.action("load",0);} }
+                                Field {text <=> root.filter; placeholder-text: root.page==6 ? "输入 #任务号 或关键词，按回车搜索" : "筛选当前列表"; accepted => {root.action("search",0);} edited(_) => { if root.page!=6 {root.action("filter",0);} } }
+                                if root.page==6 || root.page==8: Act {text:root.page==6 ? "搜索" : "刷新分享";enabled: !root.busy;clicked => {root.action("load",0);} }
+                                if root.page==6: Act {text:"清空记录";enabled: !root.busy;clicked => {root.action("clear_logs",0);} }
+                                if root.checkable: Caption {text: "已选 " + root.picked + " / " + root.rows.length; width: 110px;horizontal-alignment: center;}
+                            }
+                            Rule {}
+                            if root.rows.length==0: Blank {title: root.busy ? "处理中…" : root.empty-text;help: root.accounts.length==0 && root.page!=6 ? "请先在账号与设置中登录网盘" : "";}
+                            if root.rows.length>0: ListView {
+                                for row[i] in root.rows: Rectangle {height: 56px;
+                                    background: root.selected==i ? Theme.current : row.checked ? #f0f6ff : white;
+                                    HorizontalLayout {spacing: 8px; padding-left: 8px; padding-right: 8px; cross-axis-alignment: center;
+                                        if root.checkable: CheckBox {checked: row.checked;enabled: !root.busy; toggled => {root.action("check",i);} }
+                                        Rectangle {
+                                            horizontal-stretch: 1; height: 54px;
+                                            VerticalLayout {alignment: center; spacing: 3px;
+                                                Label {text: row.title; color: row.tone==1 ? Theme.danger : row.tone==2 ? Theme.ok : row.openable ? Theme.accent : Theme.ink; font-weight: 600;}
+                                                Caption {text: row.sub; font-size: 12px;}
+                                            }
+                                            TouchArea {enabled: !root.busy && (!root.picking || row.openable); mouse-cursor:pointer; clicked => {root.action(root.picking ? "open" : "select",i);} }
+                                        }
+                                        if row.end!="": Caption {text: row.end; width: 114px; horizontal-alignment:right;}
+                                        if row.openable: Act {text: "打开"; enabled: !root.busy;clicked => {root.action("open",i);} }
+                                    }
+                                    Rule {y: parent.height - 1px;}
+                                }
+                            }
+                            if root.page==6: TextEdit {height: 114px; read-only:true; text:root.detail; placeholder-text:"选择一条记录，查看完整内容。";}
+                            if root.page==6: HorizontalLayout {spacing: 8px;
+                                Rectangle {}
+                                Act {text:"复制诊断"; enabled: root.detail!="";clicked => {root.action("copy-detail",0);} }
+                                Act {text:"导出记录"; enabled: root.rows.length>0;clicked => {root.action("export",0);} }
+                            }
+                            if root.page==2 && !root.picking: HorizontalLayout {spacing: 10px;
+                                ComboBox {model:["1 天","7 天","30 天","365 天","永久"];current-index <=> root.duration; width: 160px; height: 36px;}
+                                Field {text <=> root.passcode;placeholder-text:"4 位提取码，留空随机生成";}
+                                CheckBox {text:"逐项分享";checked <=> root.separate;}
+                                CheckBox {text:"仅一次";checked <=> root.once;}
+                                Act {text:"生成分享";primary:true;enabled: root.picked>0 && !root.busy;clicked => {root.action("share",0);} }
+                            }
+                            if root.page==2 && root.links!="": TextEdit {height:70px; read-only:true; text:root.links;}
+                            if root.page==3: HorizontalLayout {spacing: 8px;
+                                Label {text:"保存到"; width: 56px;}
+                                Field {text <=> root.target;}
+                                Act {text:"转存所选文件";enabled: root.picked>0 && root.can-back && !root.busy; clicked => {root.action("receive",0);} }
+                            }
+                            if root.page==9: HorizontalLayout {spacing: 8px;
+                                TextEdit {text <=> root.destinations;placeholder-text:"每行一个已存在的目标目录，同名文件自动跳过";height: 80px;}
+                                Act {text:"复制到目标目录";enabled: root.picked>0 && !root.busy;clicked => {root.action("insert",0);} }
+                            }
+                            if root.page==8: HorizontalLayout {spacing: 10px;
+                                Act {text:"取消所选分享";enabled: root.picked>0 && !root.busy;clicked => {root.action("cancel_share",0);} }
+                                Rectangle {}
+                                Act {text:"导出链接";enabled: root.picked>0; clicked => {root.action("export",0);} }
+                                Act {text:"复制链接";primary:true;enabled: root.picked>0; clicked => {root.action("copy",0);} }
+                            }
+                            if root.plan: Act {text:"应用所选预览结果";primary: true; enabled: !root.busy && root.picked>0;clicked => {root.action("apply_preview",0);} }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {height: 54px; padding-left: 28px; padding-right: 28px; spacing: 16px; cross-axis-alignment: center;
+                Caption {text: root.notice; color: root.error ? Theme.danger : Theme.caption; horizontal-stretch: 1;}
+                if root.error: Act {text:"详情";clicked => {root.action("error",0);} }
+                if !root.error: Caption {text: "关闭窗口后继续后台同步";width: 180px; horizontal-alignment:right;}
+            }
+        }
+    }
+}

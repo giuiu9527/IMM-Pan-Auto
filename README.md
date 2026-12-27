@@ -2,20 +2,30 @@
 
 定时把好友分享的链接 / 聊天发来的文件夹自动转存到自己的网盘，带关键字重命名清洗。
 
-## 运行
+## Windows x64 · Rust + Slint
+
+[下载 V4.0.0 便携包](https://1836258598.cdn.123clouddisk.com/1836258598/IMM-%E8%BD%AF%E4%BB%B6/IMM-Pan-Auto/IMM-Pan-Auto-v4.0.0-portable.zip) · [使用说明与测试](native/README.md) · [更新记录](RELEASE_NOTES.md)
+
+解压整个目录，双击 `IMM-Pan-Auto.exe`。关闭窗口后后台继续同步，单击托盘图标可重新打开。检查更新在「账号与设置」中。
+
+从 Python 版首次迁移时，原数据库保留，**导入的任务默认暂停**。请在「同步概览」核对账号和保存位置后重新启用。Rust 预览版升级会保留已有任务开关。
+
+```powershell
+.\ci\win\package.ps1     # 运行 Rust 测试并创建 Windows 便携包
+```
+
+打包和发布流程见 [docs/UPDATE.md](docs/UPDATE.md)。
+
+## 旧版 Python 开发环境
 
 ```bash
 pip install -r requirements.txt
 python main.py
 ```
 
-## 在线更新
+### 旧版在线更新
 
-底部状态栏「检查更新」会启动程序目录里的独立更新器 `update.exe`：读取更新清单 → 比较版本 → 下载 → SHA-256 校验 → 关闭主程序覆盖安装 → 自动重启。发版步骤与协议见 [docs/UPDATE.md](docs/UPDATE.md)。
-
-```powershell
-.\release.ps1 -Version 3.0.11     # 写 VERSION -> 提交推送 -> 打包 -> 发布到 123 云盘并自检
-```
+已打包的 3.0.10 / 3.0.11 客户端可以从底部状态栏「检查更新」升级至 V4。当前仓库的 `VERSION` 供新版发版使用，运行 Python 源码时也会显示该版本号。
 
 跳过启动时的静默更新检查：`$env:IMM_PAN_AUTO_DISABLE_UPDATE = "1"`。
 

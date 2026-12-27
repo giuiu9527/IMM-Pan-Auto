@@ -37,6 +37,19 @@ function Read-Utf8($path) {
     return [IO.File]::ReadAllText($path, (New-Object System.Text.UTF8Encoding($false)))
 }
 
+function Get-OnlineManifest {
+    # Windows PowerShell 5.1 may decode curl stdout as GBK, losing the quote
+    # after a Chinese release note. Parse the original UTF-8 bytes instead.
+    $tempFile = [IO.Path]::GetTempFileName()
+    try {
+        & curl.exe -fsSL --max-time 30 -o $tempFile $manifestUrl
+        if ($LASTEXITCODE -ne 0) { throw "读取线上清单失败：$manifestUrl" }
+        return ((Read-Utf8 $tempFile) | ConvertFrom-Json)
+    } finally {
+        Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Get-LatestReleaseNotes($notesPath) {
     if (-not (Test-Path $notesPath)) { return '' }
     $lines = (Read-Utf8 $notesPath) -split "`r?`n"
@@ -69,8 +82,36 @@ if (-not (Test-Path $archive)) {
     throw "找不到安装包：$archive（请先运行 .\ci\win\package.ps1）"
 }
 
+$localSha = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+if ((Read-Utf8 "$archive.sha256").Trim() -cne "$localSha  $packageName.zip") {
+    throw "打包后的 SHA-256 或文件名不符，已取消发布"
+}
+if ([version]$version -ge [version]'4.0.0') {
+    # 旧版安装器只复制顶层目录的内容。发布前拦截平铺压缩包、旧 Python 包和额外文件。
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+    try {
+        $expected = @('IMM-Pan-Auto.exe','IMM-Core.exe','IMM-Login.exe','update.exe') |
+            ForEach-Object { "$packageName/$_" }
+        $actual = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\','/') })
+        if ($actual.Count -ne 4 -or (Compare-Object $expected $actual -CaseSensitive)) {
+            throw "原生安装包必须包含一层同名目录和四个程序"
+        }
+    } finally {
+        $zip.Dispose()
+    }
+}
+
 if (-not $Notes) {
     $Notes = Get-LatestReleaseNotes (Join-Path $root 'RELEASE_NOTES.md')
+}
+
+if (-not $New) {
+    $previous = (Get-OnlineManifest).version.TrimStart('v','V')
+    if ([version]$previous -ge [version]$version) {
+        throw "线上版本已经是 $previous，不允许重复发布或降级到 $version"
+    }
+    Write-Host "==> 线上版本 $previous -> $version" -ForegroundColor Cyan
 }
 
 $nodeArgs = @(
@@ -92,25 +133,27 @@ if ($LASTEXITCODE -ne 0) {
 
 # ---- 发布后自检（软件包更新方式.md 第 6 节三条验证）----
 Write-Host "`n==> 发布后直链自检" -ForegroundColor Cyan
-$manifestRaw = (& curl.exe -sS $manifestUrl) -join "`n"
-$manifest = $manifestRaw | ConvertFrom-Json
+$manifest = Get-OnlineManifest
 if ($manifest.version -ne $version) {
     throw "清单直链版本号不对：期望 $version，实际 $($manifest.version)"
 }
 Write-Host "  [OK] update.json -> v$($manifest.version)" -ForegroundColor Green
 
-$headerFile = Join-Path ([IO.Path]::GetTempPath()) "imm-pan-auto-pk-check.bin"
-& curl.exe -sS -r 0-3 -o $headerFile $manifest.archive_url
-$hdrBytes = [IO.File]::ReadAllBytes($headerFile)
-Remove-Item $headerFile -Force -ErrorAction SilentlyContinue
+$headerFile = [IO.Path]::GetTempFileName()
+try {
+    & curl.exe -fsSL --max-time 30 -r 0-3 -o $headerFile $manifest.archive_url
+    if ($LASTEXITCODE -ne 0) { throw "读取压缩包头失败" }
+    $hdrBytes = [IO.File]::ReadAllBytes($headerFile)
+} finally {
+    Remove-Item -LiteralPath $headerFile -Force -ErrorAction SilentlyContinue
+}
 if ($hdrBytes.Length -lt 2 -or $hdrBytes[0] -ne 0x50 -or $hdrBytes[1] -ne 0x4B) {
     throw "archive_url 前两字节不是 PK（不是有效 zip）：$($manifest.archive_url)"
 }
 Write-Host "  [OK] archive_url -> PK zip 头正常" -ForegroundColor Green
 
-$remoteShaRaw = ((& curl.exe -sS $manifest.checksum_url) -join '').Trim()
+$remoteShaRaw = ((& curl.exe -fsSL --max-time 30 $manifest.checksum_url) -join '').Trim()
 $remoteSha = ($remoteShaRaw -split '\s+')[0].ToLowerInvariant()
-$localSha = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
 if ($remoteSha -ne $localSha) {
     throw "checksum_url 与本地包 SHA-256 不一致：远端 $remoteSha vs 本地 $localSha"
 }

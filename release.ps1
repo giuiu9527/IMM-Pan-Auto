@@ -4,12 +4,12 @@ IMM-Pan-Auto 一键发版（123 云盘直链方案，见 docs/UPDATE.md）
 流程：写 VERSION -> 提交并推送 main -> ci\win\package.ps1 打包 -> ci\win\publish.ps1 发布并自检
 
 用法（项目根目录）：
-  .\release.ps1 -Version 3.0.9
-  .\release.ps1 -Version 3.0.9 -Notes "本次更新说明"   # 否则取 RELEASE_NOTES.md 最上面一节
-  .\release.ps1 -Version 3.0.9 -New                   # 首次在 123 云盘建目录时加一次
-  .\release.ps1 -Version 3.0.9 -SkipPush              # 不改动 git
-  .\release.ps1 -Version 3.0.10 -SkipBuild             # 用现有 dist\IMM-Pan-Auto 打包（调试用）
-  .\release.ps1 -Version 3.0.9 -SkipPublish           # 只打包不发布
+  .\release.ps1 -Version 4.0.1
+  .\release.ps1 -Version 4.0.1 -Notes "本次更新说明"   # 否则取 RELEASE_NOTES.md 最上面一节
+  .\release.ps1 -Version 4.0.1 -New                   # 首次在 123 云盘建目录时加一次
+  .\release.ps1 -Version 4.0.1 -SkipPush              # 不改动 git
+  .\release.ps1 -Version 4.0.1 -SkipBuild             # 使用现有产物打包（调试用）
+  .\release.ps1 -Version 4.0.1 -SkipPublish           # 打包后不上传
 #>
 [CmdletBinding()]
 param(
@@ -26,7 +26,10 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $root
 
 $Version = $Version.Trim().TrimStart('v', 'V')
-if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "版本号必须是 x.y.z 形式（如 3.0.9），收到：$Version" }
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "版本号必须是 x.y.z 形式（如 4.0.1），收到：$Version" }
+if ([version]$Version -ge [version]'4.0.0' -and (Test-Path -LiteralPath (Join-Path $root "dist\IMM-Pan-Auto-v$Version-portable.zip"))) {
+    throw "该版本已经打包。发布已有包请调用 ci\win\publish.ps1；内容变更请升版本号。"
+}
 
 function Step($m) { Write-Host "`n==> $m" -ForegroundColor Cyan }
 function Exec([scriptblock]$block, [string]$errMsg) {
@@ -52,7 +55,7 @@ if (-not $SkipPush) {
     Exec { git add -A } 'git add 失败'
     $dirty = (TryExec { git diff --cached --quiet }) -ne 0
     if ($dirty) {
-        Exec { git commit -m "Release v$Version" } 'git commit 失败'
+        Exec { git commit -m "Release v$Version" -m 'Co-Authored-By: Codex <noreply@openai.com>' } 'git commit 失败'
     } else {
         Write-Host '没有需要提交的改动' -ForegroundColor Yellow
     }

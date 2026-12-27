@@ -8,6 +8,9 @@ __pycache__/
 *.db
 *.sqlite
 *.sqlite3
+*.db-wal
+*.db-shm
+native/target/
 
 build/
 dist/

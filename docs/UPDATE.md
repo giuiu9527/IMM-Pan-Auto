@@ -6,18 +6,17 @@
 
 | 东西 | 位置 | 说明 |
 |---|---|---|
-| 版本号唯一来源 | `VERSION` | `app/config.py`、`IMM-Pan-Auto.spec`（exe VERSIONINFO）、打包名、`update.json` 全从它读 |
-| 更新协议（客户端逻辑） | `app/update_client.py` | 写死 123 云盘清单直链 `MANIFEST_URL`；读清单、按段比版本、下载、SHA-256 校验、按完整路径结束主程序、写 `.bat`、`cmd /c` 启动 |
-| 独立更新器 | `updater_main.py` + `app/ui/updater_window.py` → `update.exe` | 与主程序共用 `_internal`，由 `IMM-Pan-Auto.spec` 一起打出 |
-| 主程序按钮 | `app/ui/main_window.py` → `check_for_updates_manual` | 只做一件事：启动旁边的 `update.exe`（源码版启动 `updater_main.py`）。启动时另有静默检查，只在状态栏提示 |
-| 打包 | `ci/win/package.ps1` | 清空旧构建 → PyInstaller → 校验两个 exe 的 VERSIONINFO = VERSION → `dist/IMM-Pan-Auto-v<版本>-portable.zip` + `.sha256` |
+| 版本号唯一来源 | `VERSION` | `native/build.rs` 生成四个程序的 VERSIONINFO；界面、包名和 `update.json` 也从它读取 |
+| 独立更新器 | `native/src/update.rs` → `update.exe` | 固定 123 云盘清单直链；校验 SHA-256 和组件版本，安装失败时回滚 |
+| 主程序按钮 | `native/src/gui.rs` | 「账号与设置 → 检查更新」启动旁边的 `update.exe` |
+| 打包 | `ci/win/package.ps1` | V4 起调用 `native/package.ps1`，运行测试、编译原生程序并检查版本，生成版本化目录、ZIP 和 `.sha256` |
 | 发布（薄壳） | `ci/win/publish.ps1` | 调通用脚本 `D:\Test Code\123pan-更新工具\publish_123pan.js` 上传到 `IMM-软件/IMM-Pan-Auto`，并按规范第 6 节跑三条 curl 自检 |
 | 一键发版 | `release.ps1 -Version x.y.z` | 写 VERSION → 提交推送 → 打包 → 发布 |
 
 ## 二、网盘目录与直链
 
 - 网盘目录：`IMM-软件/IMM-Pan-Auto`（纯英文，写死在 `ci/win/publish.ps1`）
-- 清单直链（写死在 `app/update_client.py`）：
+- 清单直链（`native/src/update.rs` 和旧版 `app/update_client.py` 共用）：
   `https://1836258598.cdn.123clouddisk.com/1836258598/IMM-%E8%BD%AF%E4%BB%B6/IMM-Pan-Auto/update.json`
 
 ```
@@ -28,14 +27,14 @@ IMM-软件/IMM-Pan-Auto/
 ```
 
 - 通用发布脚本默认保留最近 3 个旧版本包，更旧的自动清理（`--keep 0` 不清理）。
-- **旧版本迁移提示**：`≤3.0.8` 的旧版客户端还指向已废弃的旧更新地址，无法自动升级，必须手动安装一次 `≥3.0.9`。
+- **旧版本迁移提示**：3.0.10 / 3.0.11 可直接在线更新；更早版本使用旧应用名，需先手动安装并启动一次 3.0.10 或 3.0.11 完成旧目录迁移。V4 首次只读导入 Python 数据库，任务全部暂停。Rust 预览版使用独立的新版库，升级时保留任务状态。
 
 ## 三、每次发版
 
 ```powershell
 # 1. 把本次改动写进 RELEASE_NOTES.md 最上面一节（发布脚本默认取这一节放进 update.json 的 notes）
 # 2. 一键发版（写 VERSION -> 提交推送 -> 打包 -> 发布到 123 云盘并自检）
-.\release.ps1 -Version 3.0.9
+.\release.ps1 -Version 4.0.1
 
 # 也可以单独操作：
 .\ci\win\package.ps1
@@ -52,9 +51,26 @@ curl.exe -s -r 0-3 "<archive_url>"          # 应以 PK 开头
 curl.exe -s "<checksum_url>"                # 与本地 Get-FileHash 一致
 ```
 
-**脚本报成功 ≠ 客户端能更新**，重要版本发完应再用旧版实际点一次「检查更新」确认能更新并重启到新版本。
+**必须用旧版本实际升级**。下面的测试使用临时安装副本和离线测试账号。`upgrade_smoke.py` 需要对应的旧包及 `.sha256`。发布前使用本地服务，发布后加 `--online` 通过旧版写死的直链下载，验证文件内容、程序重启和数据迁移。
 
-## 四、客户端流程（update.exe）
+```powershell
+$version = (Get-Content -Encoding UTF8 .\VERSION -Raw).Trim()
+$zip = "dist\IMM-Pan-Auto-v$version-portable.zip"
+$old = "dist\IMM-Pan-Auto-v3.0.11-portable.zip"
+python -X utf8 native\tests\update_smoke.py $zip
+python -X utf8 native\tests\upgrade_smoke.py $old $zip
+# 确认线上清单发布完毕后执行：
+python -X utf8 native\tests\upgrade_smoke.py $old $zip --online
+```
+
+## 四、V4 客户端流程（update.exe）
+
+1. 读取主程序 VERSIONINFO，读不到则使用编译时版本；检查清单中的版本、压缩包和校验文件直链，按数字段比较版本。
+2. 用户确认后，下载到安装目录下单独的 `.native-update-*` 临时目录，检查 SHA-256。只提取四个指定的 exe，核对版本，缺失或重复均中止。
+3. 登录窗口、同步请求和排队任务全部结束后才能更新。通知同一数据目录的后台和窗口退出，启动临时安装进程，等待单实例锁释放。
+4. 备份并替换程序，启动 `IMM-Pan-Auto.exe --after-update`，清除临时目录；替换或启动失败时尝试还原备份。
+
+## 五、V3 客户端升级到 V4
 
 1. 读本地版本：优先 `IMM-Pan-Auto.exe` 的 VERSIONINFO，读不到退回 `_internal/VERSION`，再退回编译进去的常量。
 2. `GET` 清单直链（超时 15 秒）；缺 `version` 或 `archive_url` 一律拒绝。
@@ -68,8 +84,8 @@ curl.exe -s "<checksum_url>"                # 与本地 Get-FileHash 一致
 
 本地调试：设环境变量 `IMM_PAN_AUTO_UPDATE_BASE=http://127.0.0.1:8765/` 指向本机 `python -m http.server` 目录（放 `update.json`、zip、`.sha256`），即可不碰线上走完整流程。
 
-## 五、铁律
+## 六、打包和发布约束
 
 - `.bat` 不能被 `Popen([bat])` 直接启动，必须 `cmd.exe /c`；`for /d %%I` 恰好两个 `%`，`del "%~f0"` 一个 `%`。改了 `build_install_bat` 模板必须把生成出来的字节写成 `.bat` 用 `cmd /c` 真跑一遍。
-- 打包脚本先删 `dist\IMM-Pan-Auto` 再构建，并校验 exe 时间戳与 VERSIONINFO，防历史残留；包里不能有 `update.log`、用户配置或凭据。
+- 正式 ZIP 只能有一层同名目录，里面只有 `IMM-Pan-Auto.exe`、`IMM-Core.exe`、`IMM-Login.exe` 和 `update.exe`。旧安装脚本只复制顶层目录中的文件。禁止平铺、重复覆盖同版本、混入 `update.log`、用户配置或凭据。
 - 发布顺序（包 → `.sha256` → 轮询直链 → 最后覆盖 `update.json`）由通用脚本保证，不要绕开通用脚本自写上传逻辑。
